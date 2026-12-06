@@ -1,7 +1,7 @@
 export type PlatformKind = "citizen" | "operator" | "unknown";
 
-export const PRODUCTION_CITIZEN_HOSTNAME = "bharat-response.vercel.app";
-export const PRODUCTION_OPERATOR_HOSTNAME = "control-bharat-response.vercel.app";
+export const PRODUCTION_CITIZEN_HOSTNAME = "bharat-response-31kw.vercel.app";
+export const PRODUCTION_OPERATOR_HOSTNAME = "control-bharat-response-31kw.vercel.app";
 
 export function normalizeHostname(hostHeader: string | null | undefined): string {
   if (!hostHeader) return "";
