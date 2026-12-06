@@ -1,0 +1,96 @@
+@import "tailwindcss";
+
+:root {
+  /* Surface */
+  --background: #ffffff;
+  --foreground: #171717;
+  --canvas: #ffffff;
+  --canvas-soft: #fafafa;
+  --canvas-soft-2: #f5f5f5;
+
+  /* Text */
+  --ink: #171717;
+  --body: #4d4d4d;
+  --mute: #888888;
+
+  /* Hairline */
+  --hairline: #ebebeb;
+  --hairline-strong: #a1a1a1;
+
+  /* Semantic */
+  --link: #0070f3;
+  --success: #0070f3;
+  --error: #ee0000;
+  --error-soft: #f7d4d6;
+  --warning: #f5a623;
+  --warning-soft: #ffefcf;
+}
+
+.dark {
+  --background: #0B0F14;
+  --foreground: #F8FAFC;
+  --canvas: #151B23;
+  --canvas-soft: #0B0F14;
+  --canvas-soft-2: #1C2430;
+  --ink: #F8FAFC;
+  --body: #A7B0BE;
+  --mute: #8491A3;
+  --hairline: #303B49;
+  --hairline-strong: #4A5568;
+  --link: #3291ff;
+  --success: #3291ff;
+  --error: #ff4444;
+  --error-soft: #3a1a1a;
+  --warning: #f5a623;
+  --warning-soft: #3a2a0a;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-canvas: var(--canvas);
+  --color-canvas-soft: var(--canvas-soft);
+  --color-canvas-soft-2: var(--canvas-soft-2);
+  --color-ink: var(--ink);
+  --color-body: var(--body);
+  --color-mute: var(--mute);
+  --color-hairline: var(--hairline);
+  --color-hairline-strong: var(--hairline-strong);
+  --color-link: var(--link);
+  --color-success: var(--success);
+  --color-error: var(--error);
+  --color-warning: var(--warning);
+
+  --font-sans: var(--font-geist-sans), var(--font-noto-bengali);
+  --font-mono: var(--font-geist-mono);
+
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+  --radius-full: 9999px;
+}
+
+body {
+  background: var(--canvas-soft);
+  color: var(--ink);
+  font-family: var(--font-geist-sans), "Noto Sans Bengali", system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+@layer base {
+  * {
+    border-color: var(--hairline);
+  }
+}
+/* Incident status pulse */
+@keyframes status-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.4; transform: scale(1.25); }
+}
+.status-pulse { animation: status-pulse 1.4s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .status-pulse { animation: none; }
+}

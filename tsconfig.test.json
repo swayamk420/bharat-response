@@ -1,0 +1,10 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "module": "commonjs",
+    "moduleResolution": "node",
+    "noEmit": false,
+    "outDir": ".next/test-dist"
+  },
+  "include": ["__tests__/**/*.ts", "lib/**/*.ts", "types/**/*.ts"]
+}
