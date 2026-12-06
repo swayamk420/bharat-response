@@ -29,14 +29,14 @@ test("resolvePlatformFromHost classifies citizen, operator, and unknown hosts", 
   assert.equal(resolvePlatformFromHost("bharat-response-31kw.vercel.app", {}), "citizen");
   assert.equal(resolvePlatformFromHost("control.localhost:3000", {}), "operator");
   assert.equal(resolvePlatformFromHost("control.bharatresponse.in", {}), "operator");
-  assert.equal(resolvePlatformFromHost("control-bharat-response-31kw.vercel.app", {}), "operator");
+  assert.equal(resolvePlatformFromHost("bharat-response-control.vercel.app", {}), "operator");
   assert.equal(resolvePlatformFromHost("localhost:3000", {}), "operator");
   assert.equal(resolvePlatformFromHost("127.0.0.1:3000", {}), "operator");
   assert.equal(resolvePlatformFromHost("192.168.29.60:3000", {}), "operator");
   assert.equal(resolvePlatformFromHost("other-app.vercel.app", {}), "unknown");
   assert.equal(resolvePlatformFromHost("evil.example.com", {}), "unknown");
   assert.equal(resolvePlatformFromHost("", {}), "unknown");
-  assert.equal(isStrictControlHostname("control-bharat-response-31kw.vercel.app", {}), true);
+  assert.equal(isStrictControlHostname("bharat-response-control.vercel.app", {}), true);
   assert.equal(isStrictControlHostname("control.localhost:3000", {}), true);
   assert.equal(isStrictControlHostname("localhost:3000", {}), false);
 });
@@ -73,20 +73,20 @@ test("proxy enforces citizen/operator isolation for production Vercel hostnames 
   assert.equal(citizenBlockedAuth.status, 404);
 
   const operatorReportRedirect = await proxy(
-    new NextRequest("https://control-bharat-response-31kw.vercel.app/report", {
-      headers: { host: "control-bharat-response-31kw.vercel.app" }
+    new NextRequest("https://bharat-response-control.vercel.app/report", {
+      headers: { host: "bharat-response-control.vercel.app" }
     })
   );
   assert.equal(operatorReportRedirect.status, 307);
-  assert.equal(operatorReportRedirect.headers.get("location"), "https://control-bharat-response-31kw.vercel.app/");
+  assert.equal(operatorReportRedirect.headers.get("location"), "https://bharat-response-control.vercel.app/");
 
   const operatorUnauthRoot = await proxy(
-    new NextRequest("https://control-bharat-response-31kw.vercel.app/", {
-      headers: { host: "control-bharat-response-31kw.vercel.app" }
+    new NextRequest("https://bharat-response-control.vercel.app/", {
+      headers: { host: "bharat-response-control.vercel.app" }
     })
   );
   assert.equal(operatorUnauthRoot.status, 307);
-  assert.match(operatorUnauthRoot.headers.get("location") || "", /^https:\/\/control-bharat-response-31kw\.vercel\.app\/login/);
+  assert.match(operatorUnauthRoot.headers.get("location") || "", /^https:\/\/bharat-response-control\.vercel\.app\/login/);
 
   const unknownHost = await proxy(
     new NextRequest("https://unknown-site.vercel.app/", {
