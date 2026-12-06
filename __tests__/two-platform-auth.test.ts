@@ -6,9 +6,11 @@ import { NextRequest } from "next/server";
 import {
   isOperatorApiPath,
   isOperatorOnlyPath,
+  isStrictControlHostname,
   normalizeHostname,
   resolvePlatformFromHost
 } from "../lib/platform/host";
+import { proxy } from "../proxy";
 import { isValidCoordinatePair } from "../lib/geocoding/nominatim";
 import { isTrustedGeolocationOrigin } from "../lib/geolocation";
 import { requireOperatorApi } from "../lib/auth/operatorAuth";
@@ -24,13 +26,75 @@ test("normalizeHostname strips port and lowercases host", () => {
 test("resolvePlatformFromHost classifies citizen, operator, and unknown hosts", () => {
   assert.equal(resolvePlatformFromHost("report.localhost:3000", {}), "citizen");
   assert.equal(resolvePlatformFromHost("report.bharatresponse.in", {}), "citizen");
+  assert.equal(resolvePlatformFromHost("bharat-response.vercel.app", {}), "citizen");
   assert.equal(resolvePlatformFromHost("control.localhost:3000", {}), "operator");
   assert.equal(resolvePlatformFromHost("control.bharatresponse.in", {}), "operator");
+  assert.equal(resolvePlatformFromHost("control-bharat-response.vercel.app", {}), "operator");
   assert.equal(resolvePlatformFromHost("localhost:3000", {}), "operator");
   assert.equal(resolvePlatformFromHost("127.0.0.1:3000", {}), "operator");
   assert.equal(resolvePlatformFromHost("192.168.29.60:3000", {}), "operator");
+  assert.equal(resolvePlatformFromHost("other-app.vercel.app", {}), "unknown");
   assert.equal(resolvePlatformFromHost("evil.example.com", {}), "unknown");
   assert.equal(resolvePlatformFromHost("", {}), "unknown");
+  assert.equal(isStrictControlHostname("control-bharat-response.vercel.app", {}), true);
+  assert.equal(isStrictControlHostname("control.localhost:3000", {}), true);
+  assert.equal(isStrictControlHostname("localhost:3000", {}), false);
+});
+
+test("proxy enforces citizen/operator isolation for production Vercel hostnames and rejects unknown hosts", async () => {
+  const citizenRoot = await proxy(
+    new NextRequest("https://bharat-response.vercel.app/", {
+      headers: { host: "bharat-response.vercel.app" }
+    })
+  );
+  assert.equal(citizenRoot.status, 200);
+  assert.equal(citizenRoot.headers.get("x-middleware-rewrite"), "https://bharat-response.vercel.app/report");
+
+  const citizenBlockedPage = await proxy(
+    new NextRequest("https://bharat-response.vercel.app/login", {
+      headers: { host: "bharat-response.vercel.app" }
+    })
+  );
+  assert.equal(citizenBlockedPage.status, 404);
+
+  const citizenBlockedApi = await proxy(
+    new NextRequest("https://bharat-response.vercel.app/api/incidents", {
+      headers: { host: "bharat-response.vercel.app" }
+    })
+  );
+  assert.equal(citizenBlockedApi.status, 404);
+
+  const citizenBlockedAuth = await proxy(
+    new NextRequest("https://bharat-response.vercel.app/api/auth/login", {
+      method: "POST",
+      headers: { host: "bharat-response.vercel.app" }
+    })
+  );
+  assert.equal(citizenBlockedAuth.status, 404);
+
+  const operatorReportRedirect = await proxy(
+    new NextRequest("https://control-bharat-response.vercel.app/report", {
+      headers: { host: "control-bharat-response.vercel.app" }
+    })
+  );
+  assert.equal(operatorReportRedirect.status, 307);
+  assert.equal(operatorReportRedirect.headers.get("location"), "https://control-bharat-response.vercel.app/");
+
+  const operatorUnauthRoot = await proxy(
+    new NextRequest("https://control-bharat-response.vercel.app/", {
+      headers: { host: "control-bharat-response.vercel.app" }
+    })
+  );
+  assert.equal(operatorUnauthRoot.status, 307);
+  assert.match(operatorUnauthRoot.headers.get("location") || "", /^https:\/\/control-bharat-response\.vercel\.app\/login/);
+
+  const unknownHost = await proxy(
+    new NextRequest("https://unknown-site.vercel.app/", {
+      headers: { host: "unknown-site.vercel.app" }
+    })
+  );
+  assert.equal(unknownHost.status, 404);
+  assert.equal(await unknownHost.text(), "Unknown host.");
 });
 
 test("resolvePlatformFromHost honors CITIZEN_HOSTNAME and CONTROL_HOSTNAME env vars", () => {

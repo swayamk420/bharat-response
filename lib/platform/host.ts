@@ -1,8 +1,11 @@
 export type PlatformKind = "citizen" | "operator" | "unknown";
 
+export const PRODUCTION_CITIZEN_HOSTNAME = "bharat-response.vercel.app";
+export const PRODUCTION_OPERATOR_HOSTNAME = "control-bharat-response.vercel.app";
+
 export function normalizeHostname(hostHeader: string | null | undefined): string {
   if (!hostHeader) return "";
-  return hostHeader.split(":")[0].trim().toLowerCase();
+  return hostHeader.split(",")[0].split(":")[0].trim().toLowerCase();
 }
 
 export function resolvePlatformFromHost(
@@ -17,6 +20,10 @@ export function resolvePlatformFromHost(
 
   if (citizenHost && host === citizenHost) return "citizen";
   if (controlHost && host === controlHost) return "operator";
+
+  // Production Vercel hostnames
+  if (host === PRODUCTION_CITIZEN_HOSTNAME) return "citizen";
+  if (host === PRODUCTION_OPERATOR_HOSTNAME) return "operator";
 
   // Standard subdomain conventions (e.g. report.yourdomain.com, report.localhost)
   if (host.startsWith("report.")) return "citizen";
@@ -33,6 +40,20 @@ export function resolvePlatformFromHost(
   }
 
   return "unknown";
+}
+
+export function isStrictControlHostname(
+  hostHeader: string | null | undefined,
+  env: Record<string, string | undefined> = process.env
+): boolean {
+  const host = normalizeHostname(hostHeader);
+  if (!host) return false;
+  const controlHost = env.CONTROL_HOSTNAME?.trim().toLowerCase();
+  return (
+    host.startsWith("control.") ||
+    host === PRODUCTION_OPERATOR_HOSTNAME ||
+    Boolean(controlHost && host === controlHost)
+  );
 }
 
 export const OPERATOR_PAGE_PATHS = ["/", "/reports", "/incidents", "/operations", "/map", "/trust"];

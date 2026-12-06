@@ -5,6 +5,7 @@ import { getOrCreateRequestId, logEvent } from "./lib/observability/logger";
 import {
   isOperatorApiPath,
   isOperatorOnlyPath,
+  isStrictControlHostname,
   resolvePlatformFromHost
 } from "./lib/platform/host";
 
@@ -30,7 +31,7 @@ export async function proxy(request: NextRequest) {
     return NextResponse.next();
   }
 
-  const host = request.headers.get("host");
+  const host = request.headers.get("x-forwarded-host") || request.headers.get("host");
   const platform = resolvePlatformFromHost(host);
 
   if (platform === "unknown") {
@@ -71,10 +72,9 @@ export async function proxy(request: NextRequest) {
     return withSecurityHeaders(NextResponse.next(), requestId);
   }
 
-  // PLATFORM B: Operator Control Room (control.* / localhost)
-  // Allow /report on plain localhost for local testing convenience if not control.*
-  const isStrictControlHost = (host || "").toLowerCase().startsWith("control.");
-  if (isStrictControlHost && pathname === "/report") {
+  // PLATFORM B: Operator Control Room (control.* / control-bharat-response.vercel.app / localhost)
+  // Allow /report on plain localhost for local testing convenience if not a strict control host
+  if (isStrictControlHostname(host) && pathname === "/report") {
     return NextResponse.redirect(new URL("/", request.url));
   }
 

@@ -17,6 +17,7 @@ import { runPlannerStage } from "../lib/ai/pipeline/planner";
 import { runAuditorStage } from "../lib/ai/pipeline/auditor";
 
 import type { MigrationSummary } from "../lib/supabase/dbService";
+import { resolvePlatformFromHost } from "../lib/platform/host";
 
 const OPERATOR_SYNC_CHANNEL = "bharat-response-operator-sync";
 const OPERATOR_SYNC_POLL_MS = 15_000;
@@ -162,7 +163,12 @@ export function EmergencyProvider({ children }: { children: React.ReactNode }) {
     if (typeof window === "undefined") return false;
     const host = window.location.hostname.toLowerCase();
     const path = pathname || window.location.pathname;
-    return host.startsWith("report.") || path === "/report" || path === "/login" || path.startsWith("/auth");
+    return (
+      resolvePlatformFromHost(host) === "citizen" ||
+      path === "/report" ||
+      path === "/login" ||
+      path.startsWith("/auth")
+    );
   }, [pathname]);
 
   const refreshFromServer = useCallback(async (options?: { broadcast?: boolean }) => {
