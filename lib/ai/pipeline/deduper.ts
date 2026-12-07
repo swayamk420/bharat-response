@@ -35,6 +35,22 @@ const AMBIGUOUS_LOCATIONS = new Set([
   "town",
   "sector",
   "near station",
+  "railway station",
+  "bus stand",
+  "near hospital",
+  "hospital",
+  "main market",
+  "market",
+  "bridge",
+  "junction",
+  "chowk",
+  "crossing",
+  "highway",
+  "bypass",
+  "colony",
+  "mohalla",
+  "ward",
+  "block",
   "here",
   "location"
 ]);
@@ -73,7 +89,19 @@ function locationsMatch(locA: string, locB: string): boolean {
   const a = locA.trim().toLowerCase();
   const b = locB.trim().toLowerCase();
   if (a === b) return true;
-  return a.includes(b) || b.includes(a);
+  if (a.includes(b) || b.includes(a)) return true;
+
+  const tokensA = normalizeTokens(a);
+  const tokensB = normalizeTokens(b);
+  if (tokensA.size === 0 || tokensB.size === 0) return false;
+  let shared = 0;
+  for (const token of tokensA) {
+    if (tokensB.has(token) && !AMBIGUOUS_LOCATIONS.has(token)) {
+      shared += 1;
+    }
+  }
+  const minTokens = Math.min(tokensA.size, tokensB.size);
+  return minTokens >= 2 && shared >= minTokens;
 }
 
 /**

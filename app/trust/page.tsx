@@ -59,11 +59,53 @@ export default function TrustPage() {
         </div>
       </div>
 
-      <div className="bg-canvas rounded-md border border-hairline p-6 shadow-sm mb-6 space-y-2">
-        <h3 className="font-semibold text-ink">{t.trustMethodologyTitle}</h3>
-        <p className="text-sm text-body">
-          {t.trustMethodologyBody}
-        </p>
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 mb-6">
+        <div className="bg-canvas rounded-md border border-hairline p-5 shadow-sm">
+          <p className="text-xs font-medium text-mute uppercase tracking-wider mb-1">{t.trustLocationAccuracy}</p>
+          <h4 className="text-2xl font-bold text-success">{benchmark.locationAccuracyRate}%</h4>
+          <p className="text-xs text-mute mt-1">
+            {benchmark.sampleSize} cases
+          </p>
+        </div>
+        <div className="bg-canvas rounded-md border border-hairline p-5 shadow-sm">
+          <p className="text-xs font-medium text-mute uppercase tracking-wider mb-1">{t.trustPriorityAgreement}</p>
+          <h4 className="text-2xl font-bold text-ink">{benchmark.priorityAgreementRate}%</h4>
+          <p className="text-xs text-mute mt-1">
+            {benchmark.sampleSize} cases
+          </p>
+        </div>
+        <div className="bg-canvas rounded-md border border-hairline p-5 shadow-sm">
+          <p className="text-xs font-medium text-mute uppercase tracking-wider mb-1">{t.trustDuplicatePerformance}</p>
+          <h4 className="text-2xl font-bold text-ink">{benchmark.duplicateAccuracyRate}%</h4>
+          <p className="text-xs text-mute mt-1">
+            P: {benchmark.duplicatePrecisionRate}% · R: {benchmark.duplicateRecallRate}% ({benchmark.duplicatePairCount})
+          </p>
+        </div>
+        <div className="bg-canvas rounded-md border border-hairline p-5 shadow-sm">
+          <p className="text-xs font-medium text-mute uppercase tracking-wider mb-1">{t.trustFalsePositiveRate}</p>
+          <h4 className="text-2xl font-bold text-warning">{benchmark.falsePositiveRate}%</h4>
+          <p className="text-xs text-mute mt-1">
+            {benchmark.hallucinationRate}% hallucination
+          </p>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
+        <div className="bg-canvas rounded-md border border-hairline p-6 shadow-sm space-y-2">
+          <h3 className="font-semibold text-ink">{t.trustMethodologyTitle}</h3>
+          <p className="text-sm text-body">
+            {t.trustMethodologyBody}
+          </p>
+        </div>
+        <div className="bg-canvas rounded-md border border-hairline p-6 shadow-sm space-y-2">
+          <h3 className="font-semibold text-ink">{t.trustLimitationsTitle}</h3>
+          <p className="text-sm text-body">{t.trustLimitationsBody}</p>
+          <ul className="list-disc list-inside text-xs text-mute space-y-1">
+            {benchmark.limitations.map((lim, idx) => (
+              <li key={idx}>{lim}</li>
+            ))}
+          </ul>
+        </div>
       </div>
 
       <div className="bg-canvas rounded-md border border-hairline shadow-sm overflow-hidden">

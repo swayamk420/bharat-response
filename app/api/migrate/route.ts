@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { migrateLocalStorageData } from "@/lib/supabase/dbService";
-import { checkRateLimit, getClientIp } from "@/lib/rateLimit";
+import { checkRateLimitDistributed, getClientIp } from "@/lib/rateLimit";
 import { MAX_REPORT_MESSAGE_LENGTH, readJsonWithSizeLimit } from "@/lib/security";
 import { requireOperatorApi } from "@/lib/auth/operatorAuth";
 
@@ -65,7 +65,7 @@ export async function POST(request: NextRequest) {
   const auth = await requireOperatorApi(request);
   if (!auth.ok) return auth.response;
 
-  const rl = checkRateLimit(`migrate:${getClientIp(request.headers)}`, 10, 60_000);
+  const rl = await checkRateLimitDistributed(`migrate:${getClientIp(request.headers)}`, 10, 60_000);
   if (!rl.allowed) {
     return NextResponse.json(
       { error: "Too many migration requests." },

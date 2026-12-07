@@ -8,6 +8,7 @@ import { X, Plus, Sparkles, Layers, FileEdit, MapPin, Navigation } from "lucide-
 import { detectLanguage } from "@/lib/languageDetector";
 import { cn } from "@/lib/utils";
 import LocationPickerMap from "../map/LocationPickerMap";
+import { AccessibleDialog } from "../ui/AccessibleDialog";
 
 interface NewReportModalProps {
   isOpen: boolean;
@@ -166,13 +167,17 @@ export function NewReportModal({ isOpen, onClose }: NewReportModalProps) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">
-      <div className="bg-canvas w-full max-w-2xl rounded-md border border-hairline shadow-xl flex flex-col max-h-[90vh] overflow-hidden">
-        <div className="px-6 py-4 border-b border-hairline flex items-center justify-between">
-          <h2 className="text-lg font-semibold text-ink">{t.modalNewTitle}</h2>
-          <button onClick={handleClose} aria-label={t.commonClose} className="text-mute hover:text-ink transition-colors">
-            <X size={20} />
-          </button>
+    <AccessibleDialog
+      isOpen={isOpen}
+      onClose={handleClose}
+      labelledBy="new-report-modal-title"
+      panelClassName="bg-canvas w-full max-w-2xl rounded-md border border-hairline shadow-xl flex flex-col max-h-[90vh] overflow-hidden focus:outline-none"
+    >
+      <div className="px-6 py-4 border-b border-hairline flex items-center justify-between">
+        <h2 id="new-report-modal-title" className="text-lg font-semibold text-ink">{t.modalNewTitle}</h2>
+        <button type="button" onClick={handleClose} aria-label={t.commonClose} className="text-mute hover:text-ink transition-colors">
+          <X size={20} />
+        </button>
         </div>
 
         <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto p-6 space-y-4">
@@ -549,7 +554,6 @@ export function NewReportModal({ isOpen, onClose }: NewReportModalProps) {
             </button>
           )}
         </div>
-      </div>
-    </div>
+    </AccessibleDialog>
   );
 }

@@ -29,6 +29,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     notifications,
     dbStatus,
     dbError,
+    mutationError,
+    clearMutationError,
     hasLocalStorageToMigrate,
     isMigrating,
     migrationResult,
@@ -288,7 +290,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           />
           <aside
             id="operator-mobile-drawer"
-            aria-label="Operator navigation"
+            role="dialog"
+            aria-modal="true"
+            aria-label={t.shellOpenNavMenu}
             className="fixed inset-y-0 left-0 w-72 max-w-[85vw] bg-canvas border-r border-hairline shadow-xl flex flex-col z-10"
           >
             <div className="flex h-16 items-center justify-between px-4 border-b border-hairline">
@@ -366,6 +370,21 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   <strong>{t.shellDbNotice}:</strong> {dbError}
                 </span>
                 <span className="font-mono text-[10px] text-mute shrink-0">{t.shellLocalFallbackActive}</span>
+              </div>
+            )}
+            {mutationError && (
+              <div
+                role="alert"
+                className="mb-4 rounded-sm border border-error/30 bg-error/10 px-4 py-2.5 text-xs text-ink flex items-center justify-between gap-4"
+              >
+                <span>{mutationError}</span>
+                <button
+                  type="button"
+                  onClick={clearMutationError}
+                  className="font-mono text-[10px] text-error underline shrink-0 cursor-pointer"
+                >
+                  {t.commonClose}
+                </button>
               </div>
             )}
             {dbStatus === "connected" && (hasLocalStorageToMigrate || migrationResult) && (

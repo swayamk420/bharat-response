@@ -1,15 +1,18 @@
 import { NextRequest, NextResponse } from "next/server";
 import { AnalyzeReportRequestSchema } from "@/lib/ai/schema";
 import { analyzeCitizenReport } from "@/lib/ai/geminiService";
-import { checkRateLimit, getClientIp } from "@/lib/rateLimit";
+import { checkRateLimitDistributed, getClientIp } from "@/lib/rateLimit";
+import { readJsonWithSizeLimit } from "@/lib/security";
 import { createIncidentWithLog } from "@/lib/supabase/dbService";
 import { requireOperatorApi } from "@/lib/auth/operatorAuth";
+
+const MAX_ANALYZE_BODY_BYTES = 16_384;
 
 export async function POST(request: NextRequest) {
   const auth = await requireOperatorApi(request);
   if (!auth.ok) return auth.response;
 
-  const rl = checkRateLimit(`analyze:${getClientIp(request.headers)}`, 20, 60_000);
+  const rl = await checkRateLimitDistributed(`analyze:${getClientIp(request.headers)}`, 20, 60_000);
   if (!rl.allowed) {
     return NextResponse.json(
       { error: "Too many AI analysis requests. Please wait a moment." },
@@ -17,15 +20,11 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    return NextResponse.json(
-      { error: "Invalid JSON request body." },
-      { status: 400 }
-    );
+  const bodyRes = await readJsonWithSizeLimit(request, MAX_ANALYZE_BODY_BYTES);
+  if (!bodyRes.ok) {
+    return NextResponse.json({ error: bodyRes.error }, { status: bodyRes.status });
   }
+  const body = bodyRes.data;
 
   const parsed = AnalyzeReportRequestSchema.safeParse(body);
   if (!parsed.success) {

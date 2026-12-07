@@ -7,8 +7,11 @@ import {
   markAllNotificationsReadDb,
   markNotificationReadDb
 } from "@/lib/supabase/dbService";
-import { checkRateLimit, getClientIp } from "@/lib/rateLimit";
+import { checkRateLimitDistributed, getClientIp } from "@/lib/rateLimit";
+import { readJsonWithSizeLimit } from "@/lib/security";
 import { requireOperatorApi } from "@/lib/auth/operatorAuth";
+
+const MAX_NOTIFICATION_BODY_BYTES = 16_384;
 
 const CreateNotificationSchema = z.object({
   externalId: z.string().trim().max(64).optional(),
@@ -38,9 +41,12 @@ export async function GET(request: NextRequest) {
   const auth = await requireOperatorApi(request);
   if (!auth.ok) return auth.response;
 
-  const rl = checkRateLimit(`notif:get:${getClientIp(request.headers)}`, 60, 60_000);
+  const rl = await checkRateLimitDistributed(`notif:get:${getClientIp(request.headers)}`, 60, 60_000);
   if (!rl.allowed) {
-    return NextResponse.json({ error: "Too many requests." }, { status: 429 });
+    return NextResponse.json(
+      { error: "Too many requests." },
+      { status: 429, headers: { "Retry-After": String(rl.retryAfterSeconds) } }
+    );
   }
 
   const res = await listNotificationsDb();
@@ -54,17 +60,19 @@ export async function POST(request: NextRequest) {
   const auth = await requireOperatorApi(request);
   if (!auth.ok) return auth.response;
 
-  const rl = checkRateLimit(`notif:post:${getClientIp(request.headers)}`, 60, 60_000);
+  const rl = await checkRateLimitDistributed(`notif:post:${getClientIp(request.headers)}`, 60, 60_000);
   if (!rl.allowed) {
-    return NextResponse.json({ error: "Too many requests." }, { status: 429 });
+    return NextResponse.json(
+      { error: "Too many requests." },
+      { status: 429, headers: { "Retry-After": String(rl.retryAfterSeconds) } }
+    );
   }
 
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    return NextResponse.json({ error: "Invalid JSON request body." }, { status: 400 });
+  const bodyRes = await readJsonWithSizeLimit(request, MAX_NOTIFICATION_BODY_BYTES);
+  if (!bodyRes.ok) {
+    return NextResponse.json({ error: bodyRes.error }, { status: bodyRes.status });
   }
+  const body = bodyRes.data;
 
   const parsed = CreateNotificationSchema.safeParse(body);
   if (!parsed.success) {
@@ -98,17 +106,19 @@ export async function PATCH(request: NextRequest) {
   const auth = await requireOperatorApi(request);
   if (!auth.ok) return auth.response;
 
-  const rl = checkRateLimit(`notif:patch:${getClientIp(request.headers)}`, 60, 60_000);
+  const rl = await checkRateLimitDistributed(`notif:patch:${getClientIp(request.headers)}`, 60, 60_000);
   if (!rl.allowed) {
-    return NextResponse.json({ error: "Too many requests." }, { status: 429 });
+    return NextResponse.json(
+      { error: "Too many requests." },
+      { status: 429, headers: { "Retry-After": String(rl.retryAfterSeconds) } }
+    );
   }
 
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    return NextResponse.json({ error: "Invalid JSON request body." }, { status: 400 });
+  const bodyRes = await readJsonWithSizeLimit(request, MAX_NOTIFICATION_BODY_BYTES);
+  if (!bodyRes.ok) {
+    return NextResponse.json({ error: bodyRes.error }, { status: bodyRes.status });
   }
+  const body = bodyRes.data;
 
   const parsed = PatchNotificationSchema.safeParse(body);
   if (!parsed.success) {
@@ -131,17 +141,19 @@ export async function DELETE(request: NextRequest) {
   const auth = await requireOperatorApi(request);
   if (!auth.ok) return auth.response;
 
-  const rl = checkRateLimit(`notif:del:${getClientIp(request.headers)}`, 60, 60_000);
+  const rl = await checkRateLimitDistributed(`notif:del:${getClientIp(request.headers)}`, 60, 60_000);
   if (!rl.allowed) {
-    return NextResponse.json({ error: "Too many requests." }, { status: 429 });
+    return NextResponse.json(
+      { error: "Too many requests." },
+      { status: 429, headers: { "Retry-After": String(rl.retryAfterSeconds) } }
+    );
   }
 
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    return NextResponse.json({ error: "Invalid JSON request body." }, { status: 400 });
+  const bodyRes = await readJsonWithSizeLimit(request, MAX_NOTIFICATION_BODY_BYTES);
+  if (!bodyRes.ok) {
+    return NextResponse.json({ error: bodyRes.error }, { status: bodyRes.status });
   }
+  const body = bodyRes.data;
 
   const parsed = DeleteNotificationSchema.safeParse(body);
   if (!parsed.success) {

@@ -9,18 +9,62 @@ import {
   resolvePlatformFromHost
 } from "./lib/platform/host";
 
-function withSecurityHeaders(res: NextResponse, requestId: string): NextResponse {
+function buildCspHeader(nonce: string): string {
+  const isDev = process.env.NODE_ENV === "development";
+  let supabaseConnect = "https://*.supabase.co wss://*.supabase.co";
+  const rawUrl = process.env.NEXT_PUBLIC_SUPABASE_URL?.trim();
+  if (rawUrl) {
+    try {
+      const parsed = new URL(rawUrl);
+      const wsOrigin = parsed.origin.replace(/^http/, "ws");
+      supabaseConnect = `${parsed.origin} ${wsOrigin}`;
+    } catch {
+      // Keep fallback if URL is unparseable
+    }
+  }
+
+  return [
+    "default-src 'self'",
+    `script-src 'self' 'nonce-${nonce}' 'sha256-7mu4H06fwDCjmnxxr/xNHyuQC6pLTHr4M2E4jXw5WZs='${isDev ? " 'unsafe-eval'" : ""}`,
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data: blob: https://*.tile.openstreetmap.org",
+    "font-src 'self' data:",
+    `connect-src 'self' ${supabaseConnect} https://*.tile.openstreetmap.org`,
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'none'"
+  ].join("; ");
+}
+
+function withSecurityHeaders(res: NextResponse, requestId: string, cspHeader?: string): NextResponse {
   res.headers.set("x-request-id", requestId);
   res.headers.set("X-Content-Type-Options", "nosniff");
   res.headers.set("X-Frame-Options", "DENY");
   res.headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
   res.headers.set("Permissions-Policy", "camera=(), microphone=(self), geolocation=(self)");
+  if (cspHeader) {
+    res.headers.set("Content-Security-Policy", cspHeader);
+  }
   return res;
 }
 
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
   const requestId = getOrCreateRequestId(request.headers);
+  const nonce = btoa(crypto.randomUUID());
+  const cspHeader = buildCspHeader(nonce);
+
+  const requestHeaders = new Headers(request.headers);
+  requestHeaders.set("x-nonce", nonce);
+  requestHeaders.set("Content-Security-Policy", cspHeader);
+
+  const nextWithNonce = () =>
+    NextResponse.next({
+      request: {
+        headers: requestHeaders
+      }
+    });
 
   // Always allow Next.js internals and static assets
   if (
@@ -36,40 +80,44 @@ export async function proxy(request: NextRequest) {
 
   if (platform === "unknown") {
     logEvent("warn", "proxy.unknown_host", { requestId, host, pathname });
-    return withSecurityHeaders(new NextResponse("Unknown host.", { status: 404 }), requestId);
+    return withSecurityHeaders(new NextResponse("Unknown host.", { status: 404 }), requestId, cspHeader);
   }
 
   // PLATFORM A: Citizen Reporting Portal (report.*)
   if (platform === "citizen") {
     // Public citizen submission endpoint is allowed
     if (pathname === "/api/public/report") {
-      return withSecurityHeaders(NextResponse.next(), requestId);
+      return withSecurityHeaders(nextWithNonce(), requestId, cspHeader);
     }
 
     // Block all operator APIs on citizen hostname
     if (isOperatorApiPath(pathname) || pathname.startsWith("/api/auth")) {
       logEvent("warn", "proxy.citizen_blocked_api", { requestId, pathname });
-      return withSecurityHeaders(NextResponse.json({ error: "Not found" }, { status: 404 }), requestId);
+      return withSecurityHeaders(NextResponse.json({ error: "Not found" }, { status: 404 }), requestId, cspHeader);
     }
 
     // Root "/" on report.* serves the Citizen Reporting Portal
     if (pathname === "/") {
       const url = request.nextUrl.clone();
       url.pathname = "/report";
-      return withSecurityHeaders(NextResponse.rewrite(url), requestId);
+      return withSecurityHeaders(
+        NextResponse.rewrite(url, { request: { headers: requestHeaders } }),
+        requestId,
+        cspHeader
+      );
     }
 
     if (pathname === "/report") {
-      return withSecurityHeaders(NextResponse.next(), requestId);
+      return withSecurityHeaders(nextWithNonce(), requestId, cspHeader);
     }
 
     // Block direct URL access to operator pages on citizen hostname
     if (isOperatorOnlyPath(pathname)) {
       logEvent("warn", "proxy.citizen_blocked_page", { requestId, pathname });
-      return withSecurityHeaders(new NextResponse("Not found", { status: 404 }), requestId);
+      return withSecurityHeaders(new NextResponse("Not found", { status: 404 }), requestId, cspHeader);
     }
 
-    return withSecurityHeaders(NextResponse.next(), requestId);
+    return withSecurityHeaders(nextWithNonce(), requestId, cspHeader);
   }
 
   // PLATFORM B: Operator Control Room (control.* / control-bharat-response.vercel.app / localhost)
@@ -84,12 +132,12 @@ export async function proxy(request: NextRequest) {
     pathname === "/api/public/report" ||
     pathname.startsWith("/api/auth")
   ) {
-    return withSecurityHeaders(NextResponse.next(), requestId);
+    return withSecurityHeaders(nextWithNonce(), requestId, cspHeader);
   }
 
   // Login and password recovery pages
   if (pathname === "/login" || pathname === "/auth/reset") {
-    return withSecurityHeaders(NextResponse.next(), requestId);
+    return withSecurityHeaders(nextWithNonce(), requestId, cspHeader);
   }
 
   // For operator pages, check Supabase Auth session in proxy (authorization is also verified server-side)
@@ -101,7 +149,7 @@ export async function proxy(request: NextRequest) {
       return NextResponse.redirect(new URL("/login", request.url));
     }
 
-    const response = NextResponse.next({ request });
+    const response = NextResponse.next({ request: { headers: requestHeaders } });
     const supabase = createServerClient(url, publishableKey, {
       cookies: {
         getAll() {
@@ -151,20 +199,22 @@ export async function proxy(request: NextRequest) {
               headers: { "Content-Type": "text/plain; charset=utf-8" }
             }
           ),
-          requestId
+          requestId,
+          cspHeader
         );
       }
     } catch {
       return withSecurityHeaders(
         new NextResponse("Authorization verification unavailable.", { status: 503 }),
-        requestId
+        requestId,
+        cspHeader
       );
     }
 
-    return withSecurityHeaders(response, requestId);
+    return withSecurityHeaders(response, requestId, cspHeader);
   }
 
-  return withSecurityHeaders(NextResponse.next(), requestId);
+  return withSecurityHeaders(nextWithNonce(), requestId, cspHeader);
 }
 
 export const config = {

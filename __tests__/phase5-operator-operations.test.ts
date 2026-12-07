@@ -47,8 +47,8 @@ test("Verification workflow supports needs_more_info and rejects missing reason 
     false
   );
 
-  // dbService prevents AI from overwriting verified operator decisions
-  const dbSrc = fs.readFileSync(path.join(ROOT, "lib", "supabase", "dbService.ts"), "utf8");
+  // incidentsRepo prevents AI from overwriting verified operator decisions
+  const dbSrc = fs.readFileSync(path.join(ROOT, "lib", "supabase", "incidentsRepo.ts"), "utf8");
   assert.match(dbSrc, /existing\.verification_status === "verified"/);
   assert.match(dbSrc, /INVALID_TRANSITION/);
 });

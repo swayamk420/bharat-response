@@ -12,21 +12,26 @@ import {
 } from "../types/emergency";
 import { computeDashboardStats, type DashboardStats } from "../lib/dashboardStats";
 import type { AnalyzedReportPayload } from "../lib/ai/geminiService";
-import { findDuplicateCandidates } from "../lib/ai/pipeline/deduper";
-import { runPlannerStage } from "../lib/ai/pipeline/planner";
-import { runAuditorStage } from "../lib/ai/pipeline/auditor";
-
 import type { MigrationSummary } from "../lib/supabase/dbService";
 import { resolvePlatformFromHost } from "../lib/platform/host";
-
-const OPERATOR_SYNC_CHANNEL = "bharat-response-operator-sync";
-const OPERATOR_SYNC_POLL_MS = 15_000;
+import {
+  buildIncidentPatchBody,
+  dedupeById,
+  INCIDENTS_PAGE_LIMIT,
+  loadStoredNotifications,
+  OPERATOR_SYNC_CHANNEL,
+  OPERATOR_SYNC_POLL_MS,
+  parseApiErrorMessage,
+  shouldSkipRefresh
+} from "./emergencyHelpers";
 
 interface EmergencyContextType {
   reports: Report[];
   incidents: Incident[];
   dbStatus: "checking" | "connected" | "unavailable";
   dbError: string | null;
+  mutationError: string | null;
+  clearMutationError: () => void;
   hasLocalStorageToMigrate: boolean;
   isMigrating: boolean;
   migrationResult: MigrationSummary | null;
@@ -48,7 +53,7 @@ interface EmergencyContextType {
       requiredResources?: string[];
     }
   ) => Promise<Report>;
-  refreshFromServer: () => Promise<void>;
+  refreshFromServer: (options?: { broadcast?: boolean; force?: boolean }) => Promise<void>;
   submitBulkReportsWithAI: (messages: string[]) => Promise<Report[]>;
   retryReportAI: (reportId: string) => Promise<Report | null>;
   notifications: AppNotification[];
@@ -87,30 +92,6 @@ interface EmergencyContextType {
 
 const EmergencyContext = createContext<EmergencyContextType | undefined>(undefined);
 
-function dedupeById<T extends { id: string }>(items: T[]): T[] {
-  const seen = new Set<string>();
-  return items.filter((item) => {
-    if (!item || typeof item.id !== "string" || seen.has(item.id)) return false;
-    seen.add(item.id);
-    return true;
-  });
-}
-
-function loadStoredNotifications(): AppNotification[] {
-  if (typeof window === "undefined") return [];
-  const saved = localStorage.getItem("bharat_response_notifications");
-  if (saved === null) {
-    return [];
-  }
-  try {
-    const parsed = JSON.parse(saved);
-    return Array.isArray(parsed) ? dedupeById(parsed) : [];
-  } catch (e) {
-    console.error("Failed to parse saved notifications", e);
-    return [];
-  }
-}
-
 export function EmergencyProvider({ children }: { children: React.ReactNode }) {
   // Deterministic SSR-safe initial state with zero default/demo data
   const pathname = usePathname();
@@ -143,10 +124,14 @@ export function EmergencyProvider({ children }: { children: React.ReactNode }) {
   const [isSimulating, setIsSimulating] = useState(false);
   const [dbStatus, setDbStatus] = useState<"checking" | "connected" | "unavailable">("checking");
   const [dbError, setDbError] = useState<string | null>(null);
+  const [mutationError, setMutationError] = useState<string | null>(null);
   const [hasLocalStorageToMigrate, setHasLocalStorageToMigrate] = useState(false);
   const [isMigrating, setIsMigrating] = useState(false);
   const [migrationResult, setMigrationResult] = useState<MigrationSummary | null>(null);
   const fetchSeqRef = useRef(0);
+  const lastSyncAtRef = useRef(0);
+
+  const clearMutationError = useCallback(() => setMutationError(null), []);
 
   const broadcastOperatorSync = useCallback(() => {
     if (typeof BroadcastChannel === "undefined") return;
@@ -171,12 +156,15 @@ export function EmergencyProvider({ children }: { children: React.ReactNode }) {
     );
   }, [pathname]);
 
-  const refreshFromServer = useCallback(async (options?: { broadcast?: boolean }) => {
+  const refreshFromServer = useCallback(async (options?: { broadcast?: boolean; force?: boolean }) => {
     if (isIsolatedOperatorRoute()) return;
+    if (shouldSkipRefresh(lastSyncAtRef.current, Date.now(), Boolean(options?.force))) {
+      return;
+    }
     const seq = ++fetchSeqRef.current;
     try {
       const [incRes, notifRes] = await Promise.all([
-        fetch("/api/incidents"),
+        fetch(`/api/incidents?limit=${INCIDENTS_PAGE_LIMIT}`),
         fetch("/api/notifications")
       ]);
       // Drop stale out-of-order responses
@@ -196,6 +184,7 @@ export function EmergencyProvider({ children }: { children: React.ReactNode }) {
           setNotifications(dedupeById(notifData.notifications));
         }
       }
+      lastSyncAtRef.current = Date.now();
       if (options?.broadcast) {
         broadcastOperatorSync();
       }
@@ -203,6 +192,37 @@ export function EmergencyProvider({ children }: { children: React.ReactNode }) {
       // Keep current state on transient refetch error
     }
   }, [broadcastOperatorSync, isIsolatedOperatorRoute]);
+
+  const executeServerMutation = useCallback(
+    async (
+      url: string,
+      method: "PATCH" | "DELETE" | "POST",
+      body: Record<string, unknown>,
+      fallbackError: string,
+      options?: { refreshOnComplete?: boolean }
+    ) => {
+      try {
+        const res = await fetch(url, {
+          method,
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body)
+        });
+        if (!res.ok) {
+          const errBody = await res.json().catch(() => ({}));
+          setMutationError(parseApiErrorMessage(res.status, errBody, fallbackError));
+        } else {
+          setMutationError(null);
+        }
+      } catch {
+        setMutationError(fallbackError);
+      } finally {
+        if (options?.refreshOnComplete !== false) {
+          void refreshFromServer({ broadcast: true, force: true });
+        }
+      }
+    },
+    [refreshFromServer]
+  );
 
   useEffect(() => {
     let active = true;
@@ -240,9 +260,10 @@ export function EmergencyProvider({ children }: { children: React.ReactNode }) {
     const loadFromSupabase = async () => {
       try {
         const [incRes, notifRes] = await Promise.all([
-          fetch("/api/incidents"),
+          fetch(`/api/incidents?limit=${INCIDENTS_PAGE_LIMIT}`),
           fetch("/api/notifications")
         ]);
+        lastSyncAtRef.current = Date.now();
         if (!active) return;
 
         if (!incRes.ok) {
@@ -319,13 +340,13 @@ export function EmergencyProvider({ children }: { children: React.ReactNode }) {
         : null;
     if (bc) {
       bc.onmessage = () => {
-        void refreshFromServer();
+        void refreshFromServer({ force: true });
       };
     }
 
     const pollTimer = window.setInterval(() => {
       if (document.visibilityState === "visible") {
-        void refreshFromServer();
+        void refreshFromServer({ force: true });
       }
     }, OPERATOR_SYNC_POLL_MS);
 
@@ -437,10 +458,10 @@ export function EmergencyProvider({ children }: { children: React.ReactNode }) {
     };
     setNotifications(prev => (prev.some(item => item.id === n.id) ? prev : [n, ...prev]));
     if (dbStatus === "connected") {
-      fetch("/api/notifications", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+      void executeServerMutation(
+        "/api/notifications",
+        "POST",
+        {
           externalId: n.id,
           incidentId: n.relatedId ?? null,
           relatedExternalId: n.relatedId ?? null,
@@ -451,59 +472,71 @@ export function EmergencyProvider({ children }: { children: React.ReactNode }) {
           level: n.level,
           isRead: false,
           isDemo: Boolean(n.isDemo)
-        })
-      }).catch(() => {});
+        },
+        "Failed to save notification.",
+        { refreshOnComplete: false }
+      );
     }
   };
 
   const markNotificationRead = (id: string) => {
     setNotifications(prev => prev.map(n => n.id === id ? { ...n, read: true } : n));
     if (dbStatus === "connected") {
-      fetch("/api/notifications", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id })
-      }).catch(() => {});
+      void executeServerMutation(
+        "/api/notifications",
+        "PATCH",
+        { id },
+        "Failed to mark notification as read.",
+        { refreshOnComplete: false }
+      );
     }
   };
   const markAllRead = () => {
     setNotifications(prev => prev.map(n => ({ ...n, read: true })));
     if (dbStatus === "connected") {
-      fetch("/api/notifications", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ markAll: true })
-      }).catch(() => {});
+      void executeServerMutation(
+        "/api/notifications",
+        "PATCH",
+        { markAll: true },
+        "Failed to mark all notifications as read.",
+        { refreshOnComplete: false }
+      );
     }
   };
   const deleteNotification = (id: string) => {
     setNotifications(prev => prev.filter(n => n.id !== id));
     if (dbStatus === "connected") {
-      fetch("/api/notifications", {
-        method: "DELETE",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id })
-      }).catch(() => {});
+      void executeServerMutation(
+        "/api/notifications",
+        "DELETE",
+        { id },
+        "Failed to delete notification.",
+        { refreshOnComplete: false }
+      );
     }
   };
   const clearAllNotifications = () => {
     setNotifications([]);
     if (dbStatus === "connected") {
-      fetch("/api/notifications", {
-        method: "DELETE",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ clearAll: true })
-      }).catch(() => {});
+      void executeServerMutation(
+        "/api/notifications",
+        "DELETE",
+        { clearAll: true },
+        "Failed to clear notifications.",
+        { refreshOnComplete: false }
+      );
     }
   };
   const clearDemoNotifications = () => {
     setNotifications(prev => prev.filter(n => !n.isDemo));
     if (dbStatus === "connected") {
-      fetch("/api/notifications", {
-        method: "DELETE",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ onlyDemo: true })
-      }).catch(() => {});
+      void executeServerMutation(
+        "/api/notifications",
+        "DELETE",
+        { onlyDemo: true },
+        "Failed to clear demo notifications.",
+        { refreshOnComplete: false }
+      );
     }
   };
 
@@ -679,36 +712,18 @@ export function EmergencyProvider({ children }: { children: React.ReactNode }) {
             locationVerificationStatus: "unverified" as const
           };
 
-      const dupCandidates = baseReport.duplicateCandidates?.length
-        ? baseReport.duplicateCandidates
-        : data.pipeline?.duplicates || findDuplicateCandidates(baseReport, reports);
-      const recs = baseReport.resourceRecommendations?.length
-        ? baseReport.resourceRecommendations
-        : data.pipeline?.recommendations ||
-          runPlannerStage({
-            incidentId: baseReport.id,
-            incidentType: baseReport.incidentType,
-            priority: baseReport.priority,
-            verifiedLocation: baseReport.location,
-            affectedPeople: baseReport.affectedPeople,
-            injuredPeople: baseReport.injuredPeople,
-            trappedPeople: baseReport.trappedPeople,
-            requiredResources: baseReport.requiredResources
-          });
+      const dupCandidates =
+        baseReport.duplicateCandidates?.length
+          ? baseReport.duplicateCandidates
+          : data.pipeline?.duplicates || [];
+      const recs =
+        baseReport.resourceRecommendations?.length
+          ? baseReport.resourceRecommendations
+          : data.pipeline?.recommendations || [];
       const audit =
         baseReport.pipelineAudit ||
         data.pipeline?.audit ||
-        runAuditorStage({
-          extracted,
-          duplicates: dupCandidates,
-          recommendations: recs,
-          stages: [
-            { stage: "extractor", promptVersion: "extractor-v1.0", status: extracted.processingStatus === "completed" ? "completed" : "failed" },
-            { stage: "prioritizer", promptVersion: "prioritizer-deterministic-v1.0", status: "completed" },
-            { stage: "deduper", promptVersion: "deduper-v1.0", status: "completed" },
-            { stage: "planner", promptVersion: "planner-v1.0", status: "completed" }
-          ]
-        });
+        null;
 
       const report: Report = {
         ...baseReport,
@@ -961,13 +976,12 @@ export function EmergencyProvider({ children }: { children: React.ReactNode }) {
     );
 
     if (dbStatus === "connected") {
-      fetch(`/api/incidents/${reportId}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "confirmed", ...(operatorId ? { operatorId } : {}) })
-      })
-        .then(() => { void refreshFromServer({ broadcast: true }); })
-        .catch(() => {});
+      void executeServerMutation(
+        `/api/incidents/${reportId}`,
+        "PATCH",
+        buildIncidentPatchBody("confirmed", operatorId ? { operatorId } : {}, target),
+        "Failed to confirm report. Latest server state has been restored."
+      );
     }
 
     addNotification({
@@ -1026,13 +1040,13 @@ export function EmergencyProvider({ children }: { children: React.ReactNode }) {
       relatedType: 'report'
     });
     if (dbStatus === "connected") {
-      fetch(`/api/incidents/${reportId}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "edited", operatorId, reason, fields: updatedFields })
-      })
-        .then(() => { void refreshFromServer({ broadcast: true }); })
-        .catch(() => {});
+      const target = reports.find((r) => r.id === reportId);
+      void executeServerMutation(
+        `/api/incidents/${reportId}`,
+        "PATCH",
+        buildIncidentPatchBody("edited", { operatorId, reason, fields: updatedFields }, target),
+        "Failed to save report changes. Latest server state has been restored."
+      );
     }
   };
 
@@ -1072,13 +1086,13 @@ export function EmergencyProvider({ children }: { children: React.ReactNode }) {
       relatedType: 'report'
     });
     if (dbStatus === "connected") {
-      fetch(`/api/incidents/${reportId}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "rejected", operatorId, reason })
-      })
-        .then(() => { void refreshFromServer({ broadcast: true }); })
-        .catch(() => {});
+      const target = reports.find((r) => r.id === reportId);
+      void executeServerMutation(
+        `/api/incidents/${reportId}`,
+        "PATCH",
+        buildIncidentPatchBody("rejected", { operatorId, reason }, target),
+        "Failed to reject report. Latest server state has been restored."
+      );
     }
   };
 
@@ -1115,17 +1129,17 @@ export function EmergencyProvider({ children }: { children: React.ReactNode }) {
     });
 
     if (dbStatus === "connected") {
-      fetch(`/api/incidents/${reportId}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "requested_info",
-          reason,
-          ...(operatorId ? { operatorId } : {})
-        })
-      })
-        .then(() => { void refreshFromServer({ broadcast: true }); })
-        .catch(() => {});
+      const target = reports.find((r) => r.id === reportId);
+      void executeServerMutation(
+        `/api/incidents/${reportId}`,
+        "PATCH",
+        buildIncidentPatchBody(
+          "requested_info",
+          { reason, ...(operatorId ? { operatorId } : {}) },
+          target
+        ),
+        "Failed to request more info. Latest server state has been restored."
+      );
     }
   };
 
@@ -1137,13 +1151,12 @@ export function EmergencyProvider({ children }: { children: React.ReactNode }) {
 
     const resolved = status === 'resolved';
     if (dbStatus === "connected") {
-      fetch(`/api/incidents/${incidentId}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "status", fields: { incidentStatus: status } })
-      })
-        .then(() => { void refreshFromServer({ broadcast: true }); })
-        .catch(() => {});
+      void executeServerMutation(
+        `/api/incidents/${incidentId}`,
+        "PATCH",
+        buildIncidentPatchBody("status", { fields: { incidentStatus: status } }, target),
+        "Failed to update incident status. Latest server state has been restored."
+      );
     }
     addNotification({
       title: resolved ? "Incident resolved" : "Incident status updated",
@@ -1190,13 +1203,12 @@ export function EmergencyProvider({ children }: { children: React.ReactNode }) {
     );
 
     if (dbStatus === "connected") {
-      fetch(`/api/incidents/${reportId}/duplicates`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ candidateId, decision })
-      })
-        .then(() => { void refreshFromServer({ broadcast: true }); })
-        .catch(() => {});
+      void executeServerMutation(
+        `/api/incidents/${reportId}/duplicates`,
+        "PATCH",
+        { candidateId, decision },
+        "Failed to save duplicate decision. Latest server state has been restored."
+      );
     }
   };
 
@@ -1242,13 +1254,12 @@ export function EmergencyProvider({ children }: { children: React.ReactNode }) {
     );
 
     if (dbStatus === "connected") {
-      fetch(`/api/incidents/${reportId}/resources`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ recommendationId, ...payload })
-      })
-        .then(() => { void refreshFromServer({ broadcast: true }); })
-        .catch(() => {});
+      void executeServerMutation(
+        `/api/incidents/${reportId}/resources`,
+        "PATCH",
+        { recommendationId, ...payload },
+        "Failed to update resource recommendation. Latest server state has been restored."
+      );
     }
   };
 
@@ -1288,10 +1299,10 @@ export function EmergencyProvider({ children }: { children: React.ReactNode }) {
     });
 
     if (dbStatus === "connected") {
-      fetch(`/api/incidents/${reportId}/location`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+      void executeServerMutation(
+        `/api/incidents/${reportId}/location`,
+        "PATCH",
+        {
           extractedLocation: target?.location ?? null,
           status,
           latitude,
@@ -1299,10 +1310,9 @@ export function EmergencyProvider({ children }: { children: React.ReactNode }) {
           operatorDecision,
           operatorId: "OP-01",
           persist: true
-        })
-      })
-        .then(() => { void refreshFromServer({ broadcast: true }); })
-        .catch(() => {});
+        },
+        "Failed to save location verification. Latest server state has been restored."
+      );
     }
   };
 
@@ -1326,6 +1336,8 @@ export function EmergencyProvider({ children }: { children: React.ReactNode }) {
         incidents,
         dbStatus,
         dbError,
+        mutationError,
+        clearMutationError,
         hasLocalStorageToMigrate,
         isMigrating,
         migrationResult,

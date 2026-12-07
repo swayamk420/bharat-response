@@ -3,7 +3,10 @@ import { updateIncidentRecord } from "@/lib/supabase/dbService";
 import { checkRateLimitDistributed, getClientIp } from "@/lib/rateLimit";
 import { requireOperatorApi } from "@/lib/auth/operatorAuth";
 import { PatchIncidentSchema } from "@/lib/validation/incidentSchemas";
+import { readJsonWithSizeLimit } from "@/lib/security";
 import { getOrCreateRequestId, logEvent } from "@/lib/observability/logger";
+
+const MAX_INCIDENT_PATCH_BYTES = 65_536;
 
 export async function PATCH(
   request: NextRequest,
@@ -26,12 +29,11 @@ export async function PATCH(
     return NextResponse.json({ error: "Invalid incident ID." }, { status: 400 });
   }
 
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    return NextResponse.json({ error: "Invalid JSON request body." }, { status: 400 });
+  const bodyRes = await readJsonWithSizeLimit(request, MAX_INCIDENT_PATCH_BYTES);
+  if (!bodyRes.ok) {
+    return NextResponse.json({ error: bodyRes.error, requestId }, { status: bodyRes.status });
   }
+  const body = bodyRes.data;
 
   const parsed = PatchIncidentSchema.safeParse(body);
   if (!parsed.success) {

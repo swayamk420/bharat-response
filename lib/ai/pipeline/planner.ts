@@ -27,14 +27,21 @@ export interface PlannerInput {
   availableResources?: Record<string, number>;
 }
 
+function normalizeInventoryKey(name: string): string {
+  return name.trim().toLowerCase().replace(/s\b/g, "").replace(/\s+/g, " ");
+}
+
 function getAvailability(
   resourceName: string,
   availableResources?: Record<string, number>
 ): string {
   if (!availableResources) return "Availability unknown";
-  const key = Object.keys(availableResources).find(
-    (k) => k.toLowerCase() === resourceName.toLowerCase()
-  );
+  const targetLower = resourceName.toLowerCase();
+  const targetNorm = normalizeInventoryKey(resourceName);
+  const key = Object.keys(availableResources).find((k) => {
+    const kl = k.toLowerCase();
+    return kl === targetLower || normalizeInventoryKey(k) === targetNorm;
+  });
   if (!key) return "Availability unknown";
   const count = availableResources[key];
   if (typeof count !== "number" || !Number.isFinite(count)) {

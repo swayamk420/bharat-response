@@ -3,10 +3,11 @@
 import React, { useState, useEffect } from "react";
 import { useEmergency } from "@/context/EmergencyContext";
 import { useLanguage } from "@/context/LanguageContext";
-import { translateLocationStatus, translateReportStatus } from "@/lib/i18n/translations";
+import { translateLocationStatus, translateReportStatus, translateSystemExplanation } from "@/lib/i18n/translations";
 import { Report } from "@/types/emergency";
 import { X, Save, RotateCw } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { AccessibleDialog } from "../ui/AccessibleDialog";
 
 interface Props {
   report: Report | null;
@@ -23,7 +24,7 @@ export function EditReportModal({ report, isOpen, onClose }: Props) {
     decideDuplicate,
     decideResourceRecommendation
   } = useEmergency();
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const [infoReason, setInfoReason] = useState("");
   const liveReport = reports.find((r) => r.id === report?.id) ?? report;
   const [isRetrying, setIsRetrying] = useState(false);
@@ -92,12 +93,16 @@ export function EditReportModal({ report, isOpen, onClose }: Props) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">
-      <div className="bg-canvas w-full max-w-2xl rounded-md border border-hairline shadow-xl flex flex-col max-h-[90vh] overflow-hidden">
-        <div className="px-6 py-4 border-b border-hairline flex items-center justify-between">
-          <h2 className="text-lg font-semibold text-ink">{t.modalEditTitle} ({liveReport.id})</h2>
-          <button onClick={onClose} aria-label={t.commonClose} className="text-mute hover:text-ink"><X size={20} /></button>
-        </div>
+    <AccessibleDialog
+      isOpen={isOpen}
+      onClose={onClose}
+      labelledBy="edit-report-modal-title"
+      panelClassName="bg-canvas w-full max-w-2xl rounded-md border border-hairline shadow-xl flex flex-col max-h-[90vh] overflow-hidden focus:outline-none"
+    >
+      <div className="px-6 py-4 border-b border-hairline flex items-center justify-between">
+        <h2 id="edit-report-modal-title" className="text-lg font-semibold text-ink">{t.modalEditTitle} ({liveReport.id})</h2>
+        <button type="button" onClick={onClose} aria-label={t.commonClose} className="text-mute hover:text-ink"><X size={20} /></button>
+      </div>
 
         <div className="flex-1 overflow-y-auto p-6 space-y-6">
           <div className="bg-canvas-soft-2 p-4 rounded-sm border border-hairline">
@@ -199,7 +204,8 @@ export function EditReportModal({ report, isOpen, onClose }: Props) {
 
               {liveReport.priorityExplanation && (
                 <p className="text-xs text-body">
-                  <strong className="text-ink">{t.modalEditPriorityRule}:</strong> {liveReport.priorityExplanation}
+                  <strong className="text-ink">{t.modalEditPriorityRule}:</strong>{" "}
+                  {translateSystemExplanation(liveReport.priorityExplanation, language)}
                 </p>
               )}
 
@@ -208,7 +214,7 @@ export function EditReportModal({ report, isOpen, onClose }: Props) {
                   <p className="font-semibold text-warning mb-1">{t.reportsNeedsHumanVerification}</p>
                   <ul className="list-disc list-inside space-y-0.5 text-body">
                     {liveReport.verificationReasons.map((reason, idx) => (
-                      <li key={idx}>{reason}</li>
+                      <li key={idx}>{translateSystemExplanation(reason, language)}</li>
                     ))}
                   </ul>
                 </div>
@@ -424,12 +430,11 @@ export function EditReportModal({ report, isOpen, onClose }: Props) {
           </div>
         )}
         <div className="px-6 py-4 border-t border-hairline flex justify-end gap-3 bg-canvas-soft">
-          <button onClick={onClose} className="px-4 py-2 text-sm font-medium text-body hover:text-ink">{t.commonCancel}</button>
-          <button onClick={handleSave} className="bg-foreground text-background text-sm font-medium px-4 py-2 rounded-sm hover:opacity-90 focus:outline-none focus:ring-2 focus:ring-link focus:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2 transition-colors">
+          <button type="button" onClick={onClose} className="px-4 py-2 text-sm font-medium text-body hover:text-ink">{t.commonCancel}</button>
+          <button type="button" onClick={handleSave} className="bg-foreground text-background text-sm font-medium px-4 py-2 rounded-sm hover:opacity-90 focus:outline-none focus:ring-2 focus:ring-link focus:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2 transition-colors">
             <Save size={16} /> {t.commonSaveChanges}
           </button>
         </div>
-      </div>
-    </div>
+    </AccessibleDialog>
   );
 }

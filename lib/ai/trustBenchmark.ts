@@ -1,9 +1,10 @@
 import { GeminiExtractionSchema, type GeminiExtraction } from "./schema";
 import { evaluatePriorityAndVerification } from "./priorityEngine";
 import { runAuditorStage } from "./pipeline/auditor";
-import type { Language, Priority } from "@/types/emergency";
+import { findDuplicateCandidates } from "./pipeline/deduper";
+import type { Language, Priority, Report } from "@/types/emergency";
 
-export const TRUST_BENCHMARK_VERSION = "trust-benchmark-v1.0";
+export const TRUST_BENCHMARK_VERSION = "trust-benchmark-v1.1";
 
 export interface TrustGroundTruth {
   incidentType: string | null;
@@ -50,7 +51,21 @@ export interface TrustBenchmarkSummary {
   totalFieldsEvaluated: number;
   hallucinationRate: number;
   priorityAgreementRate: number;
+  locationAccuracyRate: number;
+  duplicatePairCount: number;
+  duplicateAccuracyRate: number;
+  duplicatePrecisionRate: number;
+  duplicateRecallRate: number;
+  falsePositiveRate: number;
+  limitations: string[];
   cases: TrustCaseResult[];
+}
+
+export interface TrustDuplicatePairCase {
+  id: string;
+  target: Pick<Report, "id" | "originalMessage" | "location" | "incidentType" | "createdAt" | "evidence">;
+  candidate: Report;
+  expectedDuplicate: boolean;
 }
 
 function makeExtraction(
@@ -453,8 +468,146 @@ function valuesMatch(a: string | number | null, b: string | number | null): bool
   return String(a).trim().toLowerCase() === String(b).trim().toLowerCase();
 }
 
+function makeDuplicateReport(
+  id: string,
+  originalMessage: string,
+  location: string | null,
+  incidentType: string | null,
+  createdAt = "2026-12-05T01:00:00.000Z"
+): Report {
+  return {
+    id,
+    originalMessage,
+    detectedLanguage: "English",
+    incidentType,
+    location,
+    affectedPeople: null,
+    injuredPeople: null,
+    trappedPeople: null,
+    requiredResources: [],
+    priority: "high",
+    status: "awaiting_verification",
+    confidenceScore: 0.85,
+    isSimulated: false,
+    createdAt,
+    auditTrail: []
+  };
+}
+
+export const TRUST_DUPLICATE_BENCHMARK: TrustDuplicatePairCase[] = [
+  {
+    id: "DUP-01",
+    target: {
+      id: "DUP-T1",
+      originalMessage: "Flooding in Kankarbagh, Patna near main street, people trapped.",
+      location: "Kankarbagh, Patna",
+      incidentType: "Flood",
+      createdAt: "2026-12-05T02:00:00.000Z",
+      evidence: []
+    },
+    candidate: makeDuplicateReport(
+      "DUP-C1",
+      "Kankarbagh Patna mein baadh, paani ghar mein ghus gaya.",
+      "Patna Kankarbagh",
+      "Flood"
+    ),
+    expectedDuplicate: true
+  },
+  {
+    id: "DUP-02",
+    target: {
+      id: "DUP-T2",
+      originalMessage: "Fire at Park Street Kolkata near metro gate.",
+      location: "Park Street, Kolkata",
+      incidentType: "Fire",
+      createdAt: "2026-12-05T02:00:00.000Z",
+      evidence: []
+    },
+    candidate: makeDuplicateReport(
+      "DUP-C2",
+      "Park Street Kolkata fire, smoke rising.",
+      "Park Street, Kolkata",
+      "Fire"
+    ),
+    expectedDuplicate: true
+  },
+  {
+    id: "DUP-03",
+    target: {
+      id: "DUP-T3",
+      originalMessage: "Fire reported, location unclear.",
+      location: null,
+      incidentType: "Fire",
+      createdAt: "2026-12-05T02:00:00.000Z",
+      evidence: []
+    },
+    candidate: makeDuplicateReport(
+      "DUP-C3",
+      "Fire reported in unknown area.",
+      null,
+      "Fire"
+    ),
+    expectedDuplicate: false
+  },
+  {
+    id: "DUP-04",
+    target: {
+      id: "DUP-T4",
+      originalMessage: "Accident near railway station.",
+      location: "Railway Station",
+      incidentType: "Accident",
+      createdAt: "2026-12-05T02:00:00.000Z",
+      evidence: []
+    },
+    candidate: makeDuplicateReport(
+      "DUP-C4",
+      "Traffic accident near railway station.",
+      "Railway Station",
+      "Accident"
+    ),
+    expectedDuplicate: false
+  },
+  {
+    id: "DUP-05",
+    target: {
+      id: "DUP-T5",
+      originalMessage: "Flood in Howrah Maidan.",
+      location: "Howrah Maidan",
+      incidentType: "Flood",
+      createdAt: "2026-12-05T02:00:00.000Z",
+      evidence: []
+    },
+    candidate: makeDuplicateReport(
+      "DUP-C5",
+      "Flood in Salt Lake Sector V.",
+      "Salt Lake Sector V",
+      "Flood"
+    ),
+    expectedDuplicate: false
+  },
+  {
+    id: "DUP-06",
+    target: {
+      id: "DUP-T6",
+      originalMessage: "Fire at Andheri West Mumbai.",
+      location: "Andheri West, Mumbai",
+      incidentType: "Fire",
+      createdAt: "2026-12-05T02:00:00.000Z",
+      evidence: []
+    },
+    candidate: makeDuplicateReport(
+      "DUP-C6",
+      "Building collapse at Andheri West Mumbai.",
+      "Andheri West, Mumbai",
+      "Collapse"
+    ),
+    expectedDuplicate: false
+  }
+];
+
 export function runTrustBenchmark(
-  dataset: TrustBenchmarkCase[] = TRUST_EVALUATION_DATASET
+  dataset: TrustBenchmarkCase[] = TRUST_EVALUATION_DATASET,
+  duplicateCases: TrustDuplicatePairCase[] = TRUST_DUPLICATE_BENCHMARK
 ): TrustBenchmarkSummary {
   let schemaValidCount = 0;
   let nonNullMatchedTotal = 0;
@@ -464,6 +617,9 @@ export function runTrustBenchmark(
   let hallucinatedFields = 0;
   let totalFieldsEvaluated = 0;
   let priorityMatches = 0;
+  let locationMatches = 0;
+  let falsePositiveEscalations = 0;
+  let negativeEscalationOpportunities = 0;
 
   const trackedFields: Array<keyof Omit<TrustGroundTruth, "priority">> = [
     "incidentType",
@@ -550,6 +706,19 @@ export function runTrustBenchmark(
     const priorityMatch = evalRes.priority === item.groundTruth.priority;
     if (priorityMatch) priorityMatches += 1;
 
+    const locTruth = item.groundTruth.location;
+    const locPred = item.aiOutput.location;
+    if ((locTruth === null && locPred === null) || valuesMatch(locPred, locTruth)) {
+      locationMatches += 1;
+    }
+
+    if (item.groundTruth.priority === "low") {
+      negativeEscalationOpportunities += 1;
+      if (evalRes.priority === "high" || evalRes.priority === "critical") {
+        falsePositiveEscalations += 1;
+      }
+    }
+
     return {
       id: item.id,
       language: item.language,
@@ -566,7 +735,29 @@ export function runTrustBenchmark(
     };
   });
 
+  let dupCorrect = 0;
+  let dupTp = 0;
+  let dupFp = 0;
+  let dupFn = 0;
+  let dupNegativeTotal = 0;
+
+  for (const pair of duplicateCases) {
+    const found = findDuplicateCandidates(pair.target, [pair.candidate]);
+    const predictedDuplicate = found.length > 0;
+    if (predictedDuplicate === pair.expectedDuplicate) dupCorrect += 1;
+    if (pair.expectedDuplicate && predictedDuplicate) dupTp += 1;
+    if (!pair.expectedDuplicate) {
+      dupNegativeTotal += 1;
+      if (predictedDuplicate) dupFp += 1;
+    }
+    if (pair.expectedDuplicate && !predictedDuplicate) dupFn += 1;
+  }
+
   const sampleSize = dataset.length;
+  const duplicatePairCount = duplicateCases.length;
+  const totalNegativeOpportunities = negativeEscalationOpportunities + dupNegativeTotal;
+  const totalFalsePositives = falsePositiveEscalations + dupFp;
+
   return {
     version: TRUST_BENCHMARK_VERSION,
     sampleSize,
@@ -590,6 +781,24 @@ export function runTrustBenchmark(
         : 0,
     priorityAgreementRate:
       sampleSize > 0 ? Number(((priorityMatches / sampleSize) * 100).toFixed(1)) : 0,
+    locationAccuracyRate:
+      sampleSize > 0 ? Number(((locationMatches / sampleSize) * 100).toFixed(1)) : 0,
+    duplicatePairCount,
+    duplicateAccuracyRate:
+      duplicatePairCount > 0 ? Number(((dupCorrect / duplicatePairCount) * 100).toFixed(1)) : 0,
+    duplicatePrecisionRate:
+      dupTp + dupFp > 0 ? Number(((dupTp / (dupTp + dupFp)) * 100).toFixed(1)) : 100,
+    duplicateRecallRate:
+      dupTp + dupFn > 0 ? Number(((dupTp / (dupTp + dupFn)) * 100).toFixed(1)) : 100,
+    falsePositiveRate:
+      totalNegativeOpportunities > 0
+        ? Number(((totalFalsePositives / totalNegativeOpportunities) * 100).toFixed(1))
+        : 0,
+    limitations: [
+      "Evaluation uses a 24-case multilingual synthetic extraction dataset and 6-pair duplicate benchmark; live field accuracy can differ on unseen regional dialects.",
+      "Extraction metrics measure deterministic schema validation, priority rules, auditor checks, and deduplication logic against labelled fixtures rather than live Gemini API responses.",
+      "Resource availability defaults to 'Availability unknown' unless an operator-connected live inventory map is supplied."
+    ],
     cases
   };
 }

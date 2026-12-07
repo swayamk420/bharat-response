@@ -135,6 +135,7 @@ export interface Report {
   processingStatus?: ProcessingStatus;
   processingTimestamp?: string;
   processingError?: string | null;
+  updatedAt?: string;
   latitude?: number | null;
   longitude?: number | null;
   locationVerificationStatus?: LocationVerificationStatus;

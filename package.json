@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
-    "test": "tsc -p tsconfig.test.json && node --test .next/test-dist/__tests__/gemini-phase2.test.js .next/test-dist/__tests__/supabase-phase3.test.js .next/test-dist/__tests__/phase4-operations.test.js .next/test-dist/__tests__/unified-integration.test.js .next/test-dist/__tests__/citizen-submission.test.js .next/test-dist/__tests__/location-verification.test.js .next/test-dist/__tests__/geolocation.test.js .next/test-dist/__tests__/two-platform-auth.test.js .next/test-dist/__tests__/phase4-unified-sync.test.js .next/test-dist/__tests__/phase5-operator-operations.test.js .next/test-dist/__tests__/phase6-resilience-security.test.js .next/test-dist/__tests__/phase7-readiness.test.js .next/test-dist/__tests__/stage1-core-closure.test.js .next/test-dist/__tests__/stage2-pipeline-fixes.test.js .next/test-dist/__tests__/stage3-bonus-features.test.js .next/test-dist/__tests__/stage4-full-integration.test.js .next/test-dist/__tests__/location-and-voice-fix.test.js .next/test-dist/__tests__/stageA-dedupe-efficiency.test.js .next/test-dist/__tests__/stageB-security-hardening.test.js .next/test-dist/__tests__/localization-coverage.test.js"
+    "test": "tsc -p tsconfig.test.json && node --test .next/test-dist/__tests__/gemini-phase2.test.js .next/test-dist/__tests__/supabase-phase3.test.js .next/test-dist/__tests__/phase4-operations.test.js .next/test-dist/__tests__/unified-integration.test.js .next/test-dist/__tests__/citizen-submission.test.js .next/test-dist/__tests__/location-verification.test.js .next/test-dist/__tests__/geolocation.test.js .next/test-dist/__tests__/two-platform-auth.test.js .next/test-dist/__tests__/phase4-unified-sync.test.js .next/test-dist/__tests__/phase5-operator-operations.test.js .next/test-dist/__tests__/phase6-resilience-security.test.js .next/test-dist/__tests__/phase7-readiness.test.js .next/test-dist/__tests__/stage1-core-closure.test.js .next/test-dist/__tests__/stage2-pipeline-fixes.test.js .next/test-dist/__tests__/stage3-bonus-features.test.js .next/test-dist/__tests__/stage4-full-integration.test.js .next/test-dist/__tests__/location-and-voice-fix.test.js .next/test-dist/__tests__/stageA-dedupe-efficiency.test.js .next/test-dist/__tests__/stageB-security-hardening.test.js .next/test-dist/__tests__/localization-coverage.test.js .next/test-dist/__tests__/phase1-security-hardening.test.js .next/test-dist/__tests__/phase2-concurrency-performance.test.js .next/test-dist/__tests__/phase3-problem-statement.test.js .next/test-dist/__tests__/phase4-1-accessibility-lockfile.test.js"
   },
   "dependencies": {
     "@google/genai": "^3.7.0",
@@ -33,7 +33,6 @@
     "eslint": "^10",
     "eslint-config-next": "16.5.0",
     "tailwindcss": "4.3.3",
-    "typescript": "^5",
-    "vitest": "^3.2.7"
+    "typescript": "^5"
   }
 }
