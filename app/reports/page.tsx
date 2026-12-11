@@ -7,6 +7,7 @@ import { translatePriority, translateReportStatus } from "@/lib/i18n/translation
 import { AppShell } from "@/components/app-shell";
 import { Report } from "@/types/emergency";
 import { EditReportModal } from "@/components/modals/EditReportModal";
+import { sortReportsByPriorityAndDate } from "@/lib/dashboardStats";
 import { cn } from "@/lib/utils";
 
 export default function ReportsPage() {
@@ -19,17 +20,19 @@ export default function ReportsPage() {
   const [editingReport, setEditingReport] = useState<Report | null>(null);
 
   const filteredReports = useMemo(() => {
-    const priorityRank: Record<string, number> = { critical: 0, high: 1, medium: 2, low: 3 };
-    return reports.filter(r => {
-      if (search && !r.originalMessage.toLowerCase().includes(search.toLowerCase()) && !r.location?.toLowerCase().includes(search.toLowerCase())) return false;
-      if (priorityFilter !== "all" && r.priority !== priorityFilter) return false;
-      if (statusFilter !== "all" && r.status !== statusFilter) return false;
-      if (languageFilter !== "all" && r.detectedLanguage !== languageFilter) return false;
-      return true;
-    }).sort(
-      (a, b) =>
-        (priorityRank[a.priority] ?? 9) - (priorityRank[b.priority] ?? 9) ||
-        new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+    return sortReportsByPriorityAndDate(
+      reports.filter((r) => {
+        if (
+          search &&
+          !r.originalMessage.toLowerCase().includes(search.toLowerCase()) &&
+          !r.location?.toLowerCase().includes(search.toLowerCase())
+        )
+          return false;
+        if (priorityFilter !== "all" && r.priority !== priorityFilter) return false;
+        if (statusFilter !== "all" && r.status !== statusFilter) return false;
+        if (languageFilter !== "all" && r.detectedLanguage !== languageFilter) return false;
+        return true;
+      })
     );
   }, [reports, search, priorityFilter, statusFilter, languageFilter]);
 

@@ -176,12 +176,12 @@ test("Priority queue cards in DashboardShell and ReportsPage show Location unkno
   const dash = fs.readFileSync(path.join(ROOT, "components", "dashboard-shell.tsx"), "utf8");
   assert.match(dash, /commonLocationUnknown/);
   assert.match(dash, /priorityExplanation/);
-  assert.match(dash, /PRIORITY_RANK/);
+  assert.match(dash, /sortReportsByPriorityAndDate/);
 
   const reports = fs.readFileSync(path.join(ROOT, "app", "reports", "page.tsx"), "utf8");
   assert.match(reports, /commonLocationUnknown/);
   assert.match(reports, /priorityExplanation/);
-  assert.match(reports, /priorityRank/);
+  assert.match(reports, /sortReportsByPriorityAndDate/);
 });
 
 function makeMockAnalyzed(id: string, message: string, status: "completed" | "unavailable" = "completed"): AnalyzedReportPayload {

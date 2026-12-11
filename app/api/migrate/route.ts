@@ -2,8 +2,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { migrateLocalStorageData } from "@/lib/supabase/dbService";
 import { checkRateLimitDistributed, getClientIp } from "@/lib/rateLimit";
-import { MAX_REPORT_MESSAGE_LENGTH, readJsonWithSizeLimit } from "@/lib/security";
+import { MAX_REPORT_MESSAGE_LENGTH, readJsonWithSizeLimit, validateBodyWithSchema } from "@/lib/security";
 import { requireOperatorApi } from "@/lib/auth/operatorAuth";
+import { ExtractionEvidenceSchema } from "@/lib/ai/schema";
 
 const MigratePayloadSchema = z.object({
   reports: z
@@ -25,16 +26,7 @@ const MigratePayloadSchema = z.object({
         confidenceScore: z.number().min(0).max(1).optional(),
         status: z.enum(["awaiting_verification", "verified", "rejected"]).optional(),
         verificationReasons: z.array(z.string()).optional(),
-        evidence: z
-          .array(
-            z.object({
-              fieldName: z.string(),
-              extractedValue: z.union([z.string(), z.number(), z.array(z.string()), z.null()]),
-              supportingText: z.string().nullable(),
-              explanation: z.string()
-            })
-          )
-          .optional(),
+        evidence: z.array(ExtractionEvidenceSchema).optional(),
         processingStatus: z
           .enum(["pending", "processing", "completed", "failed", "unavailable"])
           .optional(),
@@ -77,20 +69,13 @@ export async function POST(request: NextRequest) {
   if (!bodyRes.ok) {
     return NextResponse.json({ error: bodyRes.error }, { status: bodyRes.status });
   }
-  const body = bodyRes.data;
+  const bodyParsed = validateBodyWithSchema(MigratePayloadSchema, bodyRes.data, {
+    fallbackError: "Invalid migration payload.",
+    includeIssues: true
+  });
+  if (!bodyParsed.ok) return bodyParsed.response;
 
-  const parsed = MigratePayloadSchema.safeParse(body);
-  if (!parsed.success) {
-    return NextResponse.json(
-      {
-        error: parsed.error.issues[0]?.message || "Invalid migration payload.",
-        issues: parsed.error.issues
-      },
-      { status: 400 }
-    );
-  }
-
-  const res = await migrateLocalStorageData(parsed.data);
+  const res = await migrateLocalStorageData(bodyParsed.data);
   if (!res.ok) {
     return NextResponse.json({ error: res.error, code: res.code }, { status: 503 });
   }

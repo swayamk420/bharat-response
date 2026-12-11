@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { checkRateLimitDistributed, getClientIp } from "@/lib/rateLimit";
-import { MAX_REPORT_MESSAGE_LENGTH, readJsonWithSizeLimit } from "@/lib/security";
+import { MAX_REPORT_MESSAGE_LENGTH, parseJsonBodyWithSchema } from "@/lib/security";
 import { isValidCoordinatePair } from "@/lib/geocoding/nominatim";
 import { runMultiAgentPipeline } from "@/lib/ai/pipeline/orchestrator";
 import { requireOperatorApi } from "@/lib/auth/operatorAuth";
@@ -40,19 +40,11 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const bodyRes = await readJsonWithSizeLimit(request, 65_536);
-  if (!bodyRes.ok) {
-    return NextResponse.json({ error: bodyRes.error }, { status: bodyRes.status });
-  }
-  const body = bodyRes.data;
-
-  const parsed = PipelineAnalyzeSchema.safeParse(body);
-  if (!parsed.success) {
-    return NextResponse.json(
-      { error: parsed.error.issues[0]?.message || "Invalid pipeline request." },
-      { status: 400 }
-    );
-  }
+  const bodyParsed = await parseJsonBodyWithSchema(request, 65_536, PipelineAnalyzeSchema, {
+    fallbackError: "Invalid pipeline request."
+  });
+  if (!bodyParsed.ok) return bodyParsed.response;
+  const parsed = { data: bodyParsed.data };
 
   const hasLat = parsed.data.latitude !== undefined && parsed.data.latitude !== null;
   const hasLon = parsed.data.longitude !== undefined && parsed.data.longitude !== null;

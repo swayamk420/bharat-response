@@ -4,6 +4,7 @@ import {
   PublicReportSubmissionSchema,
   validateCoordinatePairInput
 } from "@/lib/validation/incidentSchemas";
+import { readJsonWithSizeLimit } from "@/lib/security";
 import { getOrCreateRequestId, logEvent } from "@/lib/observability/logger";
 import { runMultiAgentPipeline } from "@/lib/ai/pipeline/orchestrator";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
@@ -40,28 +41,15 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  let rawBody: string;
-  try {
-    rawBody = await request.text();
-  } catch {
-    return NextResponse.json({ error: "Unable to read request body." }, { status: 400 });
+  const bodyRes = await readJsonWithSizeLimit(request, MAX_PUBLIC_BODY_BYTES);
+  if (!bodyRes.ok) {
+    if (bodyRes.status === 413) {
+      return NextResponse.json({ error: bodyRes.error }, { status: 413 });
+    }
+    return NextResponse.json({ error: bodyRes.error }, { status: 400 });
   }
 
-  if (Buffer.byteLength(rawBody, "utf8") > MAX_PUBLIC_BODY_BYTES) {
-    return NextResponse.json(
-      { error: "Request payload exceeds maximum allowed size." },
-      { status: 413 }
-    );
-  }
-
-  let body: unknown;
-  try {
-    body = JSON.parse(rawBody);
-  } catch {
-    return NextResponse.json({ error: "Invalid JSON request body." }, { status: 400 });
-  }
-
-  const parsed = PublicReportSubmissionSchema.safeParse(body);
+  const parsed = PublicReportSubmissionSchema.safeParse(bodyRes.data);
   if (!parsed.success) {
     return NextResponse.json(
       { error: parsed.error.issues[0]?.message || "Invalid report submission." },
@@ -120,8 +108,11 @@ export async function POST(request: NextRequest) {
         { status: 200, headers: { "x-request-id": requestId } }
       );
     }
-  } catch {
-    // Proceed cleanly to standard pipeline if pre-check fails
+  } catch (err) {
+    logEvent("warn", "api.public_report.idempotency_check_failed", {
+      requestId,
+      error: err instanceof Error ? err.message : "Pre-check failed"
+    });
   }
 
   const existingRes = await listRecentDedupeCandidates(24);
@@ -184,7 +175,7 @@ export async function POST(request: NextRequest) {
   }
 
   const dbId = dbRes.data.report.id;
-  await Promise.all([
+  const [dupRes, recRes, logRes, notifRes] = await Promise.all([
     saveDuplicateCandidatesDb(dbId, pipeline.duplicates),
     saveResourceRecommendationsDb(dbId, pipeline.recommendations),
     savePipelineLogsDb(dbId, pipeline.audit.stages, pipeline.audit),
@@ -203,6 +194,23 @@ export async function POST(request: NextRequest) {
       isDemo: false
     })
   ]);
+
+  const secondaryResults: Array<{ target: string; ok: boolean; code?: string }> = [
+    { target: "duplicate_candidates", ok: dupRes.ok, code: dupRes.code },
+    { target: "resource_recommendations", ok: recRes.ok, code: recRes.code },
+    { target: "pipeline_logs", ok: logRes.ok, code: logRes.code },
+    { target: "notifications", ok: notifRes.ok, code: notifRes.code }
+  ];
+  for (const r of secondaryResults) {
+    if (!r.ok) {
+      logEvent("warn", "api.public_report.secondary_write_failed", {
+        requestId,
+        incidentId: dbId,
+        target: r.target,
+        code: r.code
+      });
+    }
+  }
 
   return NextResponse.json(
     {

@@ -1,3 +1,6 @@
+import { NextResponse } from "next/server";
+import type { z } from "zod";
+
 export const MAX_REPORT_MESSAGE_LENGTH = 2000;
 export const MAX_BULK_REPORTS = 25;
 
@@ -53,4 +56,60 @@ export async function readJsonWithSizeLimit(
   } catch {
     return { ok: false, status: 400, error: "Invalid JSON request body." };
   }
+}
+
+export function validateBodyWithSchema<T extends z.ZodTypeAny>(
+  schema: T,
+  data: unknown,
+  options?: {
+    fallbackError?: string;
+    includeIssues?: boolean;
+    requestId?: string;
+  }
+):
+  | { ok: true; data: z.infer<T> }
+  | { ok: false; response: NextResponse } {
+  const parsed = schema.safeParse(data);
+  if (!parsed.success) {
+    const error =
+      parsed.error.issues[0]?.message || options?.fallbackError || "Invalid request payload.";
+    const payload: Record<string, unknown> = { error };
+    if (options?.includeIssues) payload.issues = parsed.error.issues;
+    if (options?.requestId) payload.requestId = options.requestId;
+    return {
+      ok: false,
+      response: NextResponse.json(payload, { status: 400 })
+    };
+  }
+  return { ok: true, data: parsed.data };
+}
+
+export async function parseJsonBodyWithSchema<T extends z.ZodTypeAny>(
+  request: Request,
+  maxBytes: number,
+  schema: T,
+  options?: {
+    fallbackError?: string;
+    includeIssues?: boolean;
+    requestId?: string;
+  }
+): Promise<
+  | { ok: true; data: z.infer<T>; rawBody: unknown }
+  | { ok: false; response: NextResponse }
+> {
+  const bodyRes = await readJsonWithSizeLimit(request, maxBytes);
+  if (!bodyRes.ok) {
+    return {
+      ok: false,
+      response: NextResponse.json(
+        options?.requestId ? { error: bodyRes.error, requestId: options.requestId } : { error: bodyRes.error },
+        { status: bodyRes.status }
+      )
+    };
+  }
+
+  const validated = validateBodyWithSchema(schema, bodyRes.data, options);
+  if (!validated.ok) return validated;
+
+  return { ok: true, data: validated.data, rawBody: bodyRes.data };
 }

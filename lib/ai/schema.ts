@@ -65,21 +65,21 @@ export const AnalyzeReportRequestSchema = z.object({
     )
 });
 
+export const BulkReportItemSchema = z.object({
+  id: z.string().trim().min(1).max(64).optional(),
+  message: z
+    .string()
+    .trim()
+    .min(1, "Citizen report message is required.")
+    .max(
+      MAX_REPORT_MESSAGE_LENGTH,
+      `Message cannot exceed ${MAX_REPORT_MESSAGE_LENGTH} characters.`
+    )
+});
+
 export const BulkAnalyzeRequestSchema = z.object({
   reports: z
-    .array(
-      z.object({
-        id: z.string().trim().min(1).max(64).optional(),
-        message: z
-          .string()
-          .trim()
-          .min(1, "Citizen report message is required.")
-          .max(
-            MAX_REPORT_MESSAGE_LENGTH,
-            `Message cannot exceed ${MAX_REPORT_MESSAGE_LENGTH} characters.`
-          )
-      })
-    )
+    .array(BulkReportItemSchema)
     .min(1, "At least one report is required.")
     .max(MAX_BULK_REPORTS, `Maximum ${MAX_BULK_REPORTS} reports per batch.`)
 });

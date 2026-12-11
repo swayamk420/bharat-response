@@ -7,7 +7,11 @@ import {
 } from "@/lib/geocoding/nominatim";
 import { saveLocationVerificationDb } from "@/lib/supabase/dbService";
 import { requireOperatorApi } from "@/lib/auth/operatorAuth";
-import { VerifyLocationSchema } from "@/lib/validation/incidentSchemas";
+import {
+  isValidIdentifier,
+  VerifyLocationSchema
+} from "@/lib/validation/incidentSchemas";
+import { parseJsonBodyWithSchema } from "@/lib/security";
 
 const SuggestLocationSchema = z.object({
   locationName: z.string().trim().min(2).max(240),
@@ -27,20 +31,17 @@ export async function POST(
   }
 
   const { id } = await context.params;
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    return NextResponse.json({ error: "Invalid JSON body." }, { status: 400 });
+  if (!isValidIdentifier(id)) {
+    return NextResponse.json({ error: "Invalid incident ID." }, { status: 400 });
   }
 
-  const parsed = SuggestLocationSchema.safeParse(body);
-  if (!parsed.success) {
-    return NextResponse.json({ error: "Invalid location query." }, { status: 400 });
-  }
+  const bodyParsed = await parseJsonBodyWithSchema(request, 16_384, SuggestLocationSchema, {
+    fallbackError: "Invalid location query."
+  });
+  if (!bodyParsed.ok) return bodyParsed.response;
 
   const provider = new NominatimGeocodingProvider();
-  const suggestion = await provider.geocode(parsed.data.locationName);
+  const suggestion = await provider.geocode(bodyParsed.data.locationName);
   if (!suggestion) {
     return NextResponse.json(
       { suggestion: null, message: "Geocoding returned no suggestion; manual coordinates required." },
@@ -48,10 +49,10 @@ export async function POST(
     );
   }
 
-  if (parsed.data.persist) {
+  if (bodyParsed.data.persist) {
     await saveLocationVerificationDb({
-      incidentId: id,
-      extractedLocation: parsed.data.locationName,
+      incidentId: id.trim(),
+      extractedLocation: bodyParsed.data.locationName,
       suggestedLatitude: suggestion.suggestedLatitude,
       suggestedLongitude: suggestion.suggestedLongitude,
       status: "suggested",
@@ -75,21 +76,18 @@ export async function PATCH(
   }
 
   const { id } = await context.params;
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    return NextResponse.json({ error: "Invalid JSON body." }, { status: 400 });
+  if (!isValidIdentifier(id)) {
+    return NextResponse.json({ error: "Invalid incident ID." }, { status: 400 });
   }
 
-  const parsed = VerifyLocationSchema.safeParse(body);
-  if (!parsed.success) {
-    return NextResponse.json({ error: "Invalid location verification payload." }, { status: 400 });
-  }
+  const bodyParsed = await parseJsonBodyWithSchema(request, 16_384, VerifyLocationSchema, {
+    fallbackError: "Invalid location verification payload."
+  });
+  if (!bodyParsed.ok) return bodyParsed.response;
 
   if (
-    parsed.data.status === "verified" &&
-    !isValidCoordinatePair(parsed.data.latitude, parsed.data.longitude)
+    bodyParsed.data.status === "verified" &&
+    !isValidCoordinatePair(bodyParsed.data.latitude, bodyParsed.data.longitude)
   ) {
     return NextResponse.json(
       { error: "Valid latitude and longitude are required to verify location." },
@@ -97,16 +95,16 @@ export async function PATCH(
     );
   }
 
-  if (parsed.data.persist) {
+  if (bodyParsed.data.persist) {
     const res = await saveLocationVerificationDb({
-      incidentId: id,
-      extractedLocation: parsed.data.extractedLocation ?? null,
+      incidentId: id.trim(),
+      extractedLocation: bodyParsed.data.extractedLocation ?? null,
       verifiedLatitude:
-        parsed.data.status === "verified" ? parsed.data.latitude ?? null : null,
+        bodyParsed.data.status === "verified" ? bodyParsed.data.latitude ?? null : null,
       verifiedLongitude:
-        parsed.data.status === "verified" ? parsed.data.longitude ?? null : null,
-      status: parsed.data.status,
-      operatorDecision: parsed.data.operatorDecision,
+        bodyParsed.data.status === "verified" ? bodyParsed.data.longitude ?? null : null,
+      status: bodyParsed.data.status,
+      operatorDecision: bodyParsed.data.operatorDecision,
       operatorId: auth.operator.email
     });
     if (!res.ok) {
@@ -116,8 +114,8 @@ export async function PATCH(
 
   return NextResponse.json({
     ok: true,
-    status: parsed.data.status,
-    latitude: parsed.data.status === "verified" ? parsed.data.latitude : null,
-    longitude: parsed.data.status === "verified" ? parsed.data.longitude : null
+    status: bodyParsed.data.status,
+    latitude: bodyParsed.data.status === "verified" ? bodyParsed.data.latitude : null,
+    longitude: bodyParsed.data.status === "verified" ? bodyParsed.data.longitude : null
   });
 }

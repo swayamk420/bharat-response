@@ -6,15 +6,10 @@ import LocationPickerMap from "@/components/map/LocationPickerMap";
 import { VoiceDictationButton } from "@/components/VoiceDictationButton";
 import { useLanguage } from "@/context/LanguageContext";
 import { requestBrowserLocation } from "@/lib/geolocation";
+import { parseNonNegativeInt } from "@/lib/validation/incidentSchemas";
 import { appendTranscriptSafely } from "@/lib/voice/speechRecognition";
-import { MapPin, Navigation, CheckCircle2, AlertCircle, Plus, X, Loader2 } from "lucide-react";
-
-function parseOptionalInt(val: string): { value: number | null; error?: string } {
-  const trimmed = val.trim();
-  if (!trimmed) return { value: null };
-  if (!/^\d+$/.test(trimmed)) return { value: null, error: "Must be a non-negative integer" };
-  return { value: parseInt(trimmed, 10) };
-}
+import { ResourceTagInput } from "@/components/ui/ResourceTagInput";
+import { MapPin, Navigation, CheckCircle2, AlertCircle, Loader2 } from "lucide-react";
 
 export default function CitizenReportPage() {
   const { t } = useLanguage();
@@ -27,7 +22,6 @@ export default function CitizenReportPage() {
   const [affectedStr, setAffectedStr] = useState("");
   const [injuredStr, setInjuredStr] = useState("");
   const [trappedStr, setTrappedStr] = useState("");
-  const [resourceInput, setResourceInput] = useState("");
   const [resources, setResources] = useState<string[]>([]);
   const [geoStatus, setGeoStatus] = useState<{
     type: "idle" | "loading" | "success" | "error";
@@ -43,14 +37,6 @@ export default function CitizenReportPage() {
     priority: string;
     hasCoords: boolean;
   } | null>(null);
-
-  const handleAddResource = () => {
-    const trimmed = resourceInput.trim();
-    if (trimmed && !resources.includes(trimmed)) {
-      setResources((prev) => [...prev, trimmed]);
-      setResourceInput("");
-    }
-  };
 
   const handleUseDeviceLocation = async () => {
     if (isLocating) return;
@@ -87,9 +73,9 @@ export default function CitizenReportPage() {
       return;
     }
 
-    const aff = parseOptionalInt(affectedStr);
-    const inj = parseOptionalInt(injuredStr);
-    const trap = parseOptionalInt(trappedStr);
+    const aff = parseNonNegativeInt(affectedStr);
+    const inj = parseNonNegativeInt(injuredStr);
+    const trap = parseNonNegativeInt(trappedStr);
     if (aff.error || inj.error || trap.error) {
       setErrorMsg(t.validationCountsInvalid);
       return;
@@ -447,51 +433,17 @@ export default function CitizenReportPage() {
             </div>
 
             {/* Resources Needed */}
-            <div>
-              <label
-                htmlFor="report-resource-input"
-                className="block text-xs font-medium text-mute uppercase tracking-wider mb-1.5"
-              >
-                {t.resourcesLabel}
-              </label>
-              <div className="flex gap-2 mb-2">
-                <input
-                  id="report-resource-input"
-                  name="resourceInput"
-                  type="text"
-                  value={resourceInput}
-                  onChange={(e) => setResourceInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      handleAddResource();
-                    }
-                  }}
-                  placeholder={t.resourcesPlaceholder}
-                  className="flex-1 bg-canvas-soft-2 border border-hairline rounded-sm p-2.5 text-sm text-ink"
-                />
-                <button
-                  type="button"
-                  onClick={handleAddResource}
-                  className="px-3 rounded-sm bg-canvas-soft-2 border border-hairline text-ink hover:bg-canvas"
-                  aria-label={t.addBtn}
-                >
-                  <Plus size={16} />
-                </button>
-              </div>
-              {resources.length > 0 && (
-                <div className="flex flex-wrap gap-2">
-                  {resources.map((res) => (
-                    <span key={res} className="text-xs bg-canvas-soft-2 text-ink border border-hairline px-2 py-1 rounded-sm flex items-center gap-1">
-                      {res}
-                      <button type="button" onClick={() => setResources((prev) => prev.filter((r) => r !== res))}>
-                        <X size={12} />
-                      </button>
-                    </span>
-                  ))}
-                </div>
-              )}
-            </div>
+            <ResourceTagInput
+              id="report-resource-input"
+              label={t.resourcesLabel}
+              placeholder={t.resourcesPlaceholder}
+              resources={resources}
+              onChange={setResources}
+              addAriaLabel={t.addBtn}
+              labelClassName="block text-xs font-medium text-mute uppercase tracking-wider mb-1.5"
+              inputClassName="flex-1 bg-canvas-soft-2 border border-hairline rounded-sm p-2.5 text-sm text-ink"
+              addButtonClassName="px-3 rounded-sm bg-canvas-soft-2 border border-hairline text-ink hover:bg-canvas"
+            />
 
             <div className="pt-2 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-t border-hairline">
               <p className="text-[11px] text-mute">

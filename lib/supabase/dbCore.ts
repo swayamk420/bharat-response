@@ -3,6 +3,8 @@ import { getSupabaseServerClient } from "./server";
 import type {
   AppNotification,
   AuditLog,
+  DuplicateCandidate,
+  DuplicateDecision,
   ExtractionEvidence,
   Incident,
   Language,
@@ -14,9 +16,15 @@ import type {
   ProcessingStatus,
   Report,
   ReportStatus,
+  ResourceApprovalStatus,
+  ResourceRecommendation,
   UrgencyLevel
 } from "@/types/emergency";
 
+/**
+ * Standardized repository return envelope.
+ * Never throws for expected DB/network errors; returns `ok: false` with a normalized message and optional error code (`CONFLICT`, `INVALID_TRANSITION`, or Postgres code).
+ */
 export interface DbResult<T> {
   ok: boolean;
   data?: T;
@@ -83,6 +91,49 @@ export interface NotificationRow {
   created_at: string;
 }
 
+export interface DuplicateCandidateRow {
+  id: string;
+  incident_id: string;
+  candidate_incident_id: string;
+  match_confidence: number | null;
+  matching_evidence: string[] | null;
+  explanation: string | null;
+  decision: DuplicateDecision | null;
+  operator_id: string | null;
+  decided_at: string | null;
+  created_at: string | null;
+}
+
+export interface ResourceRecommendationRow {
+  id: string;
+  incident_id: string;
+  resource_name: string;
+  reason: string;
+  required_quantity: number | null;
+  availability_status: string | null;
+  confidence: number | null;
+  approval_status: ResourceApprovalStatus | null;
+  missing_info: string[] | null;
+  operator_note: string | null;
+  operator_id: string | null;
+  decided_at: string | null;
+  created_at: string | null;
+}
+
+export interface AiProcessingLogRow {
+  id: string;
+  incident_id: string | null;
+  stage: string;
+  prompt_version: string;
+  status: string;
+  summary: Record<string, unknown> | null;
+  error_message: string | null;
+  created_at: string;
+}
+
+/**
+ * Maps raw Supabase/Postgres errors into safe, user-facing messages without leaking internal details.
+ */
 export function normalizeDbError(err: unknown): { message: string; code?: string } {
   if (!err || typeof err !== "object") {
     return { message: "Database operation failed." };
@@ -126,6 +177,9 @@ export function getClient(injected?: SupabaseClient): SupabaseClient {
   return injected ?? getSupabaseServerClient();
 }
 
+/**
+ * Maps a persisted `incidents` row and its `verification_logs` into the domain `Report` model.
+ */
 export function mapIncidentRowToReport(
   row: IncidentRow,
   logs: VerificationLogRow[] = []
@@ -183,6 +237,9 @@ export function mapIncidentRowToReport(
   };
 }
 
+/**
+ * Maps a verified `incidents` row into the active `Incident` operational view model.
+ */
 export function mapIncidentRowToIncident(row: IncidentRow): Incident {
   return {
     id: row.id,
@@ -218,6 +275,44 @@ export function mapNotificationRow(row: NotificationRow): AppNotification {
   };
 }
 
+export function mapDuplicateCandidateRow(row: DuplicateCandidateRow): DuplicateCandidate {
+  return {
+    id: row.id,
+    incidentId: row.incident_id,
+    candidateIncidentId: row.candidate_incident_id,
+    matchConfidence: Number(row.match_confidence ?? 0),
+    matchingEvidence: Array.isArray(row.matching_evidence) ? row.matching_evidence : [],
+    explanation: row.explanation ?? "",
+    decision: row.decision || "pending",
+    operatorId: row.operator_id ?? null,
+    decidedAt: row.decided_at ?? null,
+    createdAt: row.created_at ?? undefined
+  };
+}
+
+export function mapResourceRecommendationRow(
+  row: ResourceRecommendationRow
+): ResourceRecommendation {
+  return {
+    id: row.id,
+    incidentId: row.incident_id,
+    resourceName: row.resource_name,
+    reason: row.reason,
+    requiredQuantity: typeof row.required_quantity === "number" ? row.required_quantity : null,
+    availabilityStatus: row.availability_status || "Availability unknown",
+    confidence: Number(row.confidence ?? 0),
+    approvalStatus: row.approval_status || "pending",
+    missingInfo: Array.isArray(row.missing_info) ? row.missing_info : [],
+    operatorNote: row.operator_note ?? null,
+    operatorId: row.operator_id ?? null,
+    decidedAt: row.decided_at ?? null,
+    createdAt: row.created_at ?? undefined
+  };
+}
+
+/**
+ * Verifies database connectivity with a minimal single-row query on `incidents`.
+ */
 export async function testSupabaseConnection(
   injectedClient?: SupabaseClient
 ): Promise<DbResult<{ connected: boolean }>> {

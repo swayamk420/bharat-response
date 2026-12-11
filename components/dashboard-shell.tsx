@@ -17,8 +17,7 @@ import { filterVerifiedMapPoints, VerifiedMapPoint } from "./map/mapHelpers";
 import { NewReportModal } from "./modals/NewReportModal";
 import { ConfirmReportModal } from "./modals/ConfirmReportModal";
 import { RejectReportModal } from "./modals/RejectReportModal";
-
-const PRIORITY_RANK: Record<string, number> = { critical: 0, high: 1, medium: 2, low: 3 };
+import { sortReportsByPriorityAndDate } from "@/lib/dashboardStats";
 
 export function DashboardShell() {
   const router = useRouter();
@@ -31,13 +30,13 @@ export function DashboardShell() {
 
   const pendingReports = useMemo(
     () =>
-      reports
-        .filter((r) => !r.isSimulated && (r.status === "awaiting_verification" || r.status === "needs_more_info"))
-        .sort(
-          (a, b) =>
-            (PRIORITY_RANK[a.priority] ?? 9) - (PRIORITY_RANK[b.priority] ?? 9) ||
-            new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-        ),
+      sortReportsByPriorityAndDate(
+        reports.filter(
+          (r) =>
+            !r.isSimulated &&
+            (r.status === "awaiting_verification" || r.status === "needs_more_info")
+        )
+      ),
     [reports]
   );
   const verifiedIncidents = useMemo(() => reports.filter(r => !r.isSimulated && r.status === 'verified'), [reports]);

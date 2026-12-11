@@ -1,28 +1,18 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { analyzeCitizenReport, AnalyzedReportPayload } from "../ai/geminiService";
+import { BulkReportItemSchema } from "../ai/schema";
 import { checkRateLimitDistributed, getClientIp } from "../rateLimit";
 import { requireOperatorApi } from "../auth/operatorAuth";
 import {
   MAX_BULK_REPORTS,
-  MAX_REPORT_MESSAGE_LENGTH,
   readJsonWithSizeLimit
 } from "../security";
 import { createIncidentWithLog } from "../supabase/dbService";
 import { getSupabaseServerClient } from "../supabase/server";
 import { getOrCreateRequestId, logEvent } from "../observability/logger";
 
-const SingleBulkItemSchema = z.object({
-  id: z.string().trim().max(64).optional(),
-  message: z
-    .string()
-    .trim()
-    .min(1, "Report message is required.")
-    .max(
-      MAX_REPORT_MESSAGE_LENGTH,
-      `Message must be at most ${MAX_REPORT_MESSAGE_LENGTH} characters.`
-    )
-});
+const SingleBulkItemSchema = BulkReportItemSchema;
 
 const BulkEnvelopeSchema = z.object({
   reports: z.array(z.unknown()).min(1, "At least one report is required.").max(MAX_BULK_REPORTS),

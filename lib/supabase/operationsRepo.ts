@@ -11,18 +11,23 @@ import type {
   Priority,
   ProcessingStatus,
   ReportStatus,
-  ResourceApprovalStatus,
   ResourceRecommendation,
   UrgencyLevel
 } from "@/types/emergency";
 import {
   getClient,
+  mapDuplicateCandidateRow,
+  mapResourceRecommendationRow,
   normalizeDbError,
+  type AiProcessingLogRow,
   type DbResult,
+  type DuplicateCandidateRow,
+  type ResourceRecommendationRow,
   type VerificationLogRow
 } from "./dbCore";
 import { createIncidentWithLog } from "./incidentsRepo";
 import { createNotificationDb } from "./notificationsRepo";
+import { logEvent } from "../observability/logger";
 
 export interface MigrationReportInput {
   id: string;
@@ -64,6 +69,10 @@ export interface MigrationSummary {
   errors: string[];
 }
 
+/**
+ * Imports browser `localStorage` reports and notifications into Supabase.
+ * Idempotent by `external_id`: already-imported records are skipped and counted in the summary.
+ */
 export async function migrateLocalStorageData(
   payload: {
     reports: MigrationReportInput[];
@@ -193,6 +202,9 @@ export async function migrateLocalStorageData(
   }
 }
 
+/**
+ * Persists Stage 3 duplicate candidates for an incident without auto-merging.
+ */
 export async function saveDuplicateCandidatesDb(
   incidentId: string,
   candidates: DuplicateCandidate[],
@@ -217,18 +229,9 @@ export async function saveDuplicateCandidatesDb(
       const norm = normalizeDbError(error);
       return { ok: false, error: norm.message, code: norm.code };
     }
-    const mapped: DuplicateCandidate[] = ((data || []) as Array<Record<string, unknown>>).map((r) => ({
-      id: String(r.id),
-      incidentId: String(r.incident_id),
-      candidateIncidentId: String(r.candidate_incident_id),
-      matchConfidence: Number(r.match_confidence),
-      matchingEvidence: Array.isArray(r.matching_evidence) ? (r.matching_evidence as string[]) : [],
-      explanation: String(r.explanation),
-      decision: r.decision as DuplicateDecision,
-      operatorId: (r.operator_id as string | null) ?? null,
-      decidedAt: (r.decided_at as string | null) ?? null,
-      createdAt: String(r.created_at)
-    }));
+    const mapped: DuplicateCandidate[] = ((data || []) as DuplicateCandidateRow[]).map(
+      mapDuplicateCandidateRow
+    );
     return { ok: true, data: mapped };
   } catch (err) {
     const norm = normalizeDbError(err);
@@ -236,6 +239,11 @@ export async function saveDuplicateCandidatesDb(
   }
 }
 
+/**
+ * Records an operator's decision on a duplicate candidate scoped to the target incident,
+ * sets `merged_into_id` on that incident when confirmed, and records a `verification_logs` entry.
+ * Returns `code: "NOT_FOUND"` when the candidate does not belong to `incidentId`.
+ */
 export async function decideDuplicateCandidateDb(
   candidateId: string,
   incidentId: string,
@@ -246,35 +254,79 @@ export async function decideDuplicateCandidateDb(
   try {
     const sb = getClient(injectedClient);
     const now = new Date().toISOString();
-    const { data: candData, error } = await sb
+
+    const { data: existingCand, error: lookupErr } = await sb
+      .from("incident_duplicate_candidates")
+      .select("id,incident_id,candidate_incident_id,decision")
+      .eq("id", candidateId)
+      .eq("incident_id", incidentId)
+      .maybeSingle();
+
+    if (lookupErr) {
+      const norm = normalizeDbError(lookupErr);
+      return { ok: false, error: norm.message, code: norm.code };
+    }
+    if (!existingCand) {
+      return {
+        ok: false,
+        error: "Duplicate candidate not found for this incident.",
+        code: "NOT_FOUND"
+      };
+    }
+
+    const { data: updatedRows, error } = await sb
       .from("incident_duplicate_candidates")
       .update({ decision, operator_id: operatorId, decided_at: now })
       .eq("id", candidateId)
-      .select("*")
-      .single();
-    if (error || !candData) {
+      .eq("incident_id", incidentId)
+      .select("id,candidate_incident_id");
+    if (error) {
       const norm = normalizeDbError(error);
       return { ok: false, error: norm.message, code: norm.code };
     }
+    if (!updatedRows || updatedRows.length === 0) {
+      return {
+        ok: false,
+        error: "Duplicate candidate not found for this incident.",
+        code: "NOT_FOUND"
+      };
+    }
 
-    if (decision === "confirmed_duplicate") {
-      const targetCandId = (candData as { candidate_incident_id?: string }).candidate_incident_id;
-      if (targetCandId) {
-        await sb
-          .from("incidents")
-          .update({ merged_into_id: targetCandId })
-          .eq("id", incidentId);
+    const candRow = updatedRows[0] as { candidate_incident_id?: string };
+    if (decision === "confirmed_duplicate" && candRow.candidate_incident_id) {
+      const { error: mergeErr } = await sb
+        .from("incidents")
+        .update({ merged_into_id: candRow.candidate_incident_id })
+        .eq("id", incidentId);
+      if (mergeErr) {
+        logEvent("error", "db.duplicate_merge.update_failed", {
+          incidentId,
+          code: mergeErr.code
+        });
+        const norm = normalizeDbError(mergeErr);
+        return { ok: false, error: norm.message, code: norm.code };
       }
     }
 
-    await sb.from("verification_logs").insert({
+    const { error: logErr } = await sb.from("verification_logs").insert({
       incident_id: incidentId,
       action: "duplicate_decided",
       operator_id: operatorId,
-      previous_data: { decision: "pending" },
+      previous_data: {
+        decision: (existingCand as { decision?: string }).decision || "pending"
+      },
       updated_data: { decision, candidate_id: candidateId },
       reason: `Duplicate candidate ${candidateId} marked as ${decision}`
     });
+    if (logErr) {
+      logEvent("error", "db.verification_log.insert_failed", {
+        incidentId,
+        action: "duplicate_decided",
+        code: logErr.code
+      });
+      const norm = normalizeDbError(logErr);
+      return { ok: false, error: norm.message, code: norm.code };
+    }
 
     return { ok: true, data: { updated: true } };
   } catch (err) {
@@ -283,6 +335,9 @@ export async function decideDuplicateCandidateDb(
   }
 }
 
+/**
+ * Persists Stage 4 AI resource recommendations in `pending` state awaiting operator approval.
+ */
 export async function saveResourceRecommendationsDb(
   incidentId: string,
   recommendations: ResourceRecommendation[],
@@ -309,20 +364,9 @@ export async function saveResourceRecommendationsDb(
       const norm = normalizeDbError(error);
       return { ok: false, error: norm.message, code: norm.code };
     }
-    const mapped: ResourceRecommendation[] = ((data || []) as Array<Record<string, unknown>>).map((r) => ({
-      id: String(r.id),
-      incidentId: String(r.incident_id),
-      resourceName: String(r.resource_name),
-      reason: String(r.reason),
-      requiredQuantity: typeof r.required_quantity === "number" ? r.required_quantity : null,
-      availabilityStatus: String(r.availability_status),
-      confidence: Number(r.confidence),
-      approvalStatus: r.approval_status as ResourceApprovalStatus,
-      missingInfo: Array.isArray(r.missing_info) ? (r.missing_info as string[]) : [],
-      operatorId: (r.operator_id as string | null) ?? null,
-      decidedAt: (r.decided_at as string | null) ?? null,
-      createdAt: String(r.created_at)
-    }));
+    const mapped: ResourceRecommendation[] = ((data || []) as ResourceRecommendationRow[]).map(
+      mapResourceRecommendationRow
+    );
     return { ok: true, data: mapped };
   } catch (err) {
     const norm = normalizeDbError(err);
@@ -330,9 +374,15 @@ export async function saveResourceRecommendationsDb(
   }
 }
 
+/**
+ * Applies an operator approval, rejection, or quantity/name edit to a resource recommendation
+ * scoped to the parent incident (when `incidentId` is provided) and appends an audit entry to `verification_logs`.
+ * Returns `code: "NOT_FOUND"` when the recommendation does not exist for that incident.
+ */
 export async function decideResourceRecommendationDb(
   recommendationId: string,
   decision: {
+    incidentId?: string;
     approvalStatus?: "approved" | "rejected";
     editedName?: string;
     editedQuantity?: number | null;
@@ -344,11 +394,27 @@ export async function decideResourceRecommendationDb(
   try {
     const sb = getClient(injectedClient);
     const operatorId = decision.operatorId || "OP-01";
-    const { data: existingRec } = await sb
+
+    let lookupQuery = sb
       .from("resource_recommendations")
-      .select("incident_id,resource_name,required_quantity,approval_status,operator_note")
-      .eq("id", recommendationId)
-      .maybeSingle();
+      .select("id,incident_id,resource_name,required_quantity,approval_status,operator_note")
+      .eq("id", recommendationId);
+    if (decision.incidentId) {
+      lookupQuery = lookupQuery.eq("incident_id", decision.incidentId);
+    }
+    const { data: existingRec, error: lookupErr } = await lookupQuery.maybeSingle();
+
+    if (lookupErr) {
+      const norm = normalizeDbError(lookupErr);
+      return { ok: false, error: norm.message, code: norm.code };
+    }
+    if (!existingRec) {
+      return {
+        ok: false,
+        error: "Resource recommendation not found for this incident.",
+        code: "NOT_FOUND"
+      };
+    }
 
     const updateFields: Record<string, unknown> = {
       operator_id: operatorId,
@@ -359,17 +425,28 @@ export async function decideResourceRecommendationDb(
     if (decision.editedQuantity !== undefined) updateFields.required_quantity = decision.editedQuantity;
     if (decision.operatorNote !== undefined) updateFields.operator_note = decision.operatorNote;
 
-    const { error } = await sb
+    let updateQuery = sb
       .from("resource_recommendations")
       .update(updateFields)
       .eq("id", recommendationId);
+    if (decision.incidentId) {
+      updateQuery = updateQuery.eq("incident_id", decision.incidentId);
+    }
+    const { data: updatedRows, error } = await updateQuery.select("id");
     if (error) {
       const norm = normalizeDbError(error);
       return { ok: false, error: norm.message, code: norm.code };
     }
+    if (!updatedRows || updatedRows.length === 0) {
+      return {
+        ok: false,
+        error: "Resource recommendation not found for this incident.",
+        code: "NOT_FOUND"
+      };
+    }
 
-    if (existingRec?.incident_id) {
-      await sb.from("verification_logs").insert({
+    if (existingRec.incident_id) {
+      const { error: logErr } = await sb.from("verification_logs").insert({
         incident_id: String(existingRec.incident_id),
         action: "resource_decided",
         operator_id: operatorId,
@@ -387,6 +464,15 @@ export async function decideResourceRecommendationDb(
           decision.operatorNote ||
           `Resource recommendation ${existingRec.resource_name} ${decision.approvalStatus || "edited"}`
       });
+      if (logErr) {
+        logEvent("error", "db.verification_log.insert_failed", {
+          incidentId: String(existingRec.incident_id),
+          action: "resource_decided",
+          code: logErr.code
+        });
+        const norm = normalizeDbError(logErr);
+        return { ok: false, error: norm.message, code: norm.code };
+      }
     }
 
     return { ok: true, data: { updated: true } };
@@ -396,6 +482,9 @@ export async function decideResourceRecommendationDb(
   }
 }
 
+/**
+ * Lists recent operator `verification_logs` and `ai_processing_logs` for the operations audit view.
+ */
 export async function listAuditAndAiLogsDb(
   limit = 100,
   injectedClient?: SupabaseClient
@@ -464,15 +553,15 @@ export async function listAuditAndAiLogsDb(
       createdAt: l.created_at
     }));
 
-    const aiLogs = ((aRes.data || []) as Array<Record<string, unknown>>).map((a) => ({
-      id: String(a.id),
-      incidentId: a.incident_id ? String(a.incident_id) : null,
-      stage: String(a.stage),
-      promptVersion: String(a.prompt_version),
-      status: String(a.status),
-      summary: (a.summary as Record<string, unknown>) || {},
-      errorMessage: a.error_message ? String(a.error_message) : null,
-      createdAt: String(a.created_at)
+    const aiLogs = ((aRes.data || []) as AiProcessingLogRow[]).map((a) => ({
+      id: a.id,
+      incidentId: a.incident_id ?? null,
+      stage: a.stage,
+      promptVersion: a.prompt_version,
+      status: a.status,
+      summary: a.summary || {},
+      errorMessage: a.error_message ?? null,
+      createdAt: a.created_at
     }));
 
     return { ok: true, data: { verificationLogs, aiLogs } };
@@ -482,6 +571,9 @@ export async function listAuditAndAiLogsDb(
   }
 }
 
+/**
+ * Persists 5-stage pipeline execution logs and summary audit metadata on the parent incident.
+ */
 export async function savePipelineLogsDb(
   incidentId: string,
   stages: PipelineStageLog[],
@@ -506,10 +598,18 @@ export async function savePipelineLogsDb(
       }
     }
 
-    await sb
+    const { error: incErr } = await sb
       .from("incidents")
       .update({ pipeline_audit: audit })
       .eq("id", incidentId);
+    if (incErr) {
+      logEvent("error", "db.pipeline_audit.update_failed", {
+        incidentId,
+        code: incErr.code
+      });
+      const norm = normalizeDbError(incErr);
+      return { ok: false, error: norm.message, code: norm.code };
+    }
 
     return { ok: true, data: { saved: stages.length } };
   } catch (err) {

@@ -29,6 +29,16 @@ export function loadStoredNotifications(): AppNotification[] {
   }
 }
 
+export function clearOperatorLocalStorage(): void {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.removeItem("bharat_response_reports");
+    localStorage.removeItem("bharat_response_notifications");
+  } catch {
+    // Ignore storage errors in restricted browser contexts
+  }
+}
+
 export function shouldSkipRefresh(
   lastSyncAt: number,
   now: number,
@@ -69,4 +79,83 @@ export function parseApiErrorMessage(
     );
   }
   return serverMsg || fallback;
+}
+
+export function buildUnavailableReport(
+  id: string,
+  originalMessage: string,
+  errorMessage: string,
+  priorityExplanation: string
+): Report {
+  const now = new Date().toISOString();
+  return {
+    id,
+    originalMessage,
+    detectedLanguage: "Unknown",
+    languageConfidence: 0,
+    incidentType: null,
+    location: null,
+    affectedPeople: null,
+    injuredPeople: null,
+    trappedPeople: null,
+    requiredResources: [],
+    urgency: "unknown",
+    priority: "low",
+    priorityExplanation,
+    status: "awaiting_verification",
+    confidenceScore: 0,
+    needsHumanVerification: true,
+    verificationReasons: [errorMessage],
+    evidence: [],
+    processingStatus: "unavailable",
+    processingTimestamp: now,
+    processingError: errorMessage,
+    isSimulated: false,
+    createdAt: now,
+    auditTrail: [{ timestamp: now, operatorId: "OP-01", action: "created" }]
+  };
+}
+
+export interface OperatorSnapshotResult {
+  reports: Report[] | null;
+  notifications: AppNotification[] | null;
+  incidentsOk: boolean;
+  incidentsError?: string;
+}
+
+export async function fetchOperatorSnapshot(
+  incidentsUrl = `/api/incidents?limit=${INCIDENTS_PAGE_LIMIT}`
+): Promise<OperatorSnapshotResult> {
+  const [incRes, notifRes] = await Promise.all([
+    fetch(incidentsUrl),
+    fetch("/api/notifications")
+  ]);
+
+  let reports: Report[] | null = null;
+  let incidentsError: string | undefined;
+  if (incRes.ok) {
+    const incData = await incRes.json();
+    if (Array.isArray(incData.reports)) {
+      reports = dedupeById(incData.reports);
+    }
+  } else {
+    const err = await incRes.json().catch(() => ({}));
+    incidentsError =
+      err && typeof err.error === "string" ? err.error : "Supabase database unavailable.";
+  }
+
+  let notifications: AppNotification[] | null = null;
+  if (notifRes.ok) {
+    const notifData = await notifRes.json();
+    if (Array.isArray(notifData.notifications)) {
+      notifications = dedupeById(notifData.notifications);
+    }
+  }
+
+  return {
+    reports,
+    notifications,
+    incidentsOk: incRes.ok,
+    incidentsError
+  };
 }

@@ -8,8 +8,9 @@ import {
   markNotificationReadDb
 } from "@/lib/supabase/dbService";
 import { checkRateLimitDistributed, getClientIp } from "@/lib/rateLimit";
-import { readJsonWithSizeLimit } from "@/lib/security";
+import { readJsonWithSizeLimit, validateBodyWithSchema } from "@/lib/security";
 import { requireOperatorApi } from "@/lib/auth/operatorAuth";
+import { NotificationKindSchema } from "@/lib/validation/incidentSchemas";
 
 const MAX_NOTIFICATION_BODY_BYTES = 16_384;
 
@@ -20,7 +21,7 @@ const CreateNotificationSchema = z.object({
   relatedType: z.enum(["report", "incident"]).nullable().optional(),
   title: z.string().trim().min(1).max(200),
   message: z.string().trim().min(1).max(1000),
-  notificationType: z.string().trim().min(1).max(64),
+  notificationType: NotificationKindSchema,
   level: z.enum(["critical", "warning", "info"]).default("info"),
   isRead: z.boolean().default(false),
   isDemo: z.boolean().default(false)
@@ -72,17 +73,12 @@ export async function POST(request: NextRequest) {
   if (!bodyRes.ok) {
     return NextResponse.json({ error: bodyRes.error }, { status: bodyRes.status });
   }
-  const body = bodyRes.data;
+  const bodyParsed = validateBodyWithSchema(CreateNotificationSchema, bodyRes.data, {
+    fallbackError: "Invalid notification payload."
+  });
+  if (!bodyParsed.ok) return bodyParsed.response;
 
-  const parsed = CreateNotificationSchema.safeParse(body);
-  if (!parsed.success) {
-    return NextResponse.json(
-      { error: parsed.error.issues[0]?.message || "Invalid notification payload." },
-      { status: 400 }
-    );
-  }
-
-  const d = parsed.data;
+  const d = bodyParsed.data;
   const res = await createNotificationDb({
     externalId: d.externalId,
     incidentId: d.incidentId ?? null,
@@ -90,7 +86,7 @@ export async function POST(request: NextRequest) {
     relatedType: d.relatedType ?? null,
     title: d.title,
     message: d.message,
-    notificationType: d.notificationType as never,
+    notificationType: d.notificationType,
     level: d.level,
     isRead: d.isRead,
     isDemo: d.isDemo
@@ -118,18 +114,21 @@ export async function PATCH(request: NextRequest) {
   if (!bodyRes.ok) {
     return NextResponse.json({ error: bodyRes.error }, { status: bodyRes.status });
   }
-  const body = bodyRes.data;
+  const bodyParsed = validateBodyWithSchema(PatchNotificationSchema, bodyRes.data, {
+    fallbackError: "Invalid notification update."
+  });
+  if (!bodyParsed.ok) return bodyParsed.response;
 
-  const parsed = PatchNotificationSchema.safeParse(body);
-  if (!parsed.success) {
-    return NextResponse.json({ error: "Invalid notification update." }, { status: 400 });
+  if (!bodyParsed.data.markAll && !bodyParsed.data.id) {
+    return NextResponse.json(
+      { error: "Provide id or markAll: true." },
+      { status: 400 }
+    );
   }
 
-  const res = parsed.data.markAll
+  const res = bodyParsed.data.markAll
     ? await markAllNotificationsReadDb()
-    : parsed.data.id
-    ? await markNotificationReadDb(parsed.data.id)
-    : { ok: false, error: "Provide id or markAll: true." };
+    : await markNotificationReadDb(bodyParsed.data.id!);
 
   if (!res.ok) {
     return NextResponse.json({ error: res.error }, { status: 503 });
@@ -153,14 +152,12 @@ export async function DELETE(request: NextRequest) {
   if (!bodyRes.ok) {
     return NextResponse.json({ error: bodyRes.error }, { status: bodyRes.status });
   }
-  const body = bodyRes.data;
+  const bodyParsed = validateBodyWithSchema(DeleteNotificationSchema, bodyRes.data, {
+    fallbackError: "Invalid delete payload."
+  });
+  if (!bodyParsed.ok) return bodyParsed.response;
 
-  const parsed = DeleteNotificationSchema.safeParse(body);
-  if (!parsed.success) {
-    return NextResponse.json({ error: "Invalid delete payload." }, { status: 400 });
-  }
-
-  const res = await deleteNotificationDb(parsed.data);
+  const res = await deleteNotificationDb(bodyParsed.data);
   if (!res.ok) {
     return NextResponse.json({ error: res.error }, { status: 503 });
   }
