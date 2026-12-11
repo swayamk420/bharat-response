@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { AnalyzeReportRequestSchema } from "@/lib/ai/schema";
 import { analyzeCitizenReport } from "@/lib/ai/geminiService";
 import { checkRateLimitDistributed, getClientIp } from "@/lib/rateLimit";
-import { readJsonWithSizeLimit } from "@/lib/security";
+import { readJsonWithSizeLimit, validateBodyWithSchema } from "@/lib/security";
 import { createIncidentWithLog } from "@/lib/supabase/dbService";
 import { requireOperatorApi } from "@/lib/auth/operatorAuth";
 
@@ -24,18 +24,13 @@ export async function POST(request: NextRequest) {
   if (!bodyRes.ok) {
     return NextResponse.json({ error: bodyRes.error }, { status: bodyRes.status });
   }
+  const bodyParsed = validateBodyWithSchema(AnalyzeReportRequestSchema, bodyRes.data, {
+    fallbackError: "Invalid report request.",
+    includeIssues: true
+  });
+  if (!bodyParsed.ok) return bodyParsed.response;
   const body = bodyRes.data;
-
-  const parsed = AnalyzeReportRequestSchema.safeParse(body);
-  if (!parsed.success) {
-    return NextResponse.json(
-      {
-        error: parsed.error.issues[0]?.message || "Invalid report request.",
-        issues: parsed.error.issues
-      },
-      { status: 400 }
-    );
-  }
+  const parsed = { data: bodyParsed.data };
 
   const result = await analyzeCitizenReport(
     parsed.data.message,

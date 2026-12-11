@@ -7,7 +7,7 @@ import { checkRateLimitDistributed, getClientIp } from "@/lib/rateLimit";
 import { isValidCoordinatePair } from "@/lib/geocoding/nominatim";
 import { requireOperatorApi } from "@/lib/auth/operatorAuth";
 import { CreateIncidentSchema } from "@/lib/validation/incidentSchemas";
-import { readJsonWithSizeLimit } from "@/lib/security";
+import { parseJsonBodyWithSchema } from "@/lib/security";
 import { getOrCreateRequestId, logEvent } from "@/lib/observability/logger";
 
 export async function GET(request: NextRequest) {
@@ -53,24 +53,13 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const bodyRes = await readJsonWithSizeLimit(request, 65_536);
-  if (!bodyRes.ok) {
-    return NextResponse.json({ error: bodyRes.error }, { status: bodyRes.status });
-  }
-  const body = bodyRes.data;
+  const bodyParsed = await parseJsonBodyWithSchema(request, 65_536, CreateIncidentSchema, {
+    fallbackError: "Invalid incident payload.",
+    includeIssues: true
+  });
+  if (!bodyParsed.ok) return bodyParsed.response;
 
-  const parsed = CreateIncidentSchema.safeParse(body);
-  if (!parsed.success) {
-    return NextResponse.json(
-      {
-        error: parsed.error.issues[0]?.message || "Invalid incident payload.",
-        issues: parsed.error.issues
-      },
-      { status: 400 }
-    );
-  }
-
-  const d = parsed.data;
+  const d = bodyParsed.data;
   const hasLat = d.latitude !== undefined && d.latitude !== null;
   const hasLon = d.longitude !== undefined && d.longitude !== null;
   if ((hasLat || hasLon) && !isValidCoordinatePair(d.latitude, d.longitude)) {
@@ -83,7 +72,7 @@ export async function POST(request: NextRequest) {
   const res = await createIncidentWithLog({
     externalId: d.externalId,
     originalMessage: d.originalMessage,
-    detectedLanguage: d.detectedLanguage as never,
+    detectedLanguage: d.detectedLanguage,
     languageConfidence: d.languageConfidence,
     incidentType: d.incidentType ?? null,
     locationName: d.locationName ?? null,

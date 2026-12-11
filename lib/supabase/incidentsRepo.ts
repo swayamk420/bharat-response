@@ -1,7 +1,6 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type {
   DuplicateCandidate,
-  DuplicateDecision,
   ExtractionEvidence,
   Incident,
   Language,
@@ -10,20 +9,24 @@ import type {
   ProcessingStatus,
   Report,
   ReportStatus,
-  ResourceApprovalStatus,
   ResourceRecommendation,
   UrgencyLevel
 } from "@/types/emergency";
 import {
   DEDUPE_CANDIDATE_COLUMNS,
   getClient,
+  mapDuplicateCandidateRow,
   mapIncidentRowToIncident,
   mapIncidentRowToReport,
+  mapResourceRecommendationRow,
   normalizeDbError,
   type DbResult,
+  type DuplicateCandidateRow,
   type IncidentRow,
+  type ResourceRecommendationRow,
   type VerificationLogRow
 } from "./dbCore";
+import { logEvent } from "../observability/logger";
 
 /**
  * Lightweight bounded query for Stage 3 duplicate detection.
@@ -92,6 +95,14 @@ export async function listRecentDedupeCandidates(
   }
 }
 
+/**
+ * Fetches all incidents (optionally paginated) together with their verification logs,
+ * duplicate candidates, and resource recommendations.
+ *
+ * @param injectedClient Optional Supabase client for testing.
+ * @param options Optional pagination `{ limit, offset }`.
+ * @returns `DbResult` containing mapped `reports` and verified `incidents`.
+ */
 export async function listIncidentsAndReports(
   injectedClient?: SupabaseClient,
   options?: { limit?: number; offset?: number }
@@ -150,48 +161,18 @@ export async function listIncidentsAndReports(
       }
 
       if (!dupeRes.error && Array.isArray(dupeRes.data)) {
-        for (const d of dupeRes.data as Array<Record<string, unknown>>) {
-          const incId = String(d.incident_id);
-          const list = dupesByIncident.get(incId) ?? [];
-          list.push({
-            id: String(d.id),
-            incidentId: incId,
-            candidateIncidentId: String(d.candidate_incident_id),
-            matchConfidence: Number(d.match_confidence ?? 0),
-            matchingEvidence: Array.isArray(d.matching_evidence)
-              ? (d.matching_evidence as string[])
-              : [],
-            explanation: String(d.explanation ?? ""),
-            decision: (d.decision as DuplicateDecision) || "pending",
-            operatorId: d.operator_id ? String(d.operator_id) : null,
-            decidedAt: d.decided_at ? String(d.decided_at) : null,
-            createdAt: d.created_at ? String(d.created_at) : undefined
-          });
-          dupesByIncident.set(incId, list);
+        for (const d of dupeRes.data as DuplicateCandidateRow[]) {
+          const list = dupesByIncident.get(d.incident_id) ?? [];
+          list.push(mapDuplicateCandidateRow(d));
+          dupesByIncident.set(d.incident_id, list);
         }
       }
 
       if (!recRes.error && Array.isArray(recRes.data)) {
-        for (const r of recRes.data as Array<Record<string, unknown>>) {
-          const incId = String(r.incident_id);
-          const list = recsByIncident.get(incId) ?? [];
-          list.push({
-            id: String(r.id),
-            incidentId: incId,
-            resourceName: String(r.resource_name),
-            reason: String(r.reason),
-            requiredQuantity:
-              typeof r.required_quantity === "number" ? r.required_quantity : null,
-            availabilityStatus: String(r.availability_status || "Availability unknown"),
-            confidence: Number(r.confidence ?? 0),
-            approvalStatus: (r.approval_status as ResourceApprovalStatus) || "pending",
-            missingInfo: Array.isArray(r.missing_info) ? (r.missing_info as string[]) : [],
-            operatorNote: r.operator_note ? String(r.operator_note) : null,
-            operatorId: r.operator_id ? String(r.operator_id) : null,
-            decidedAt: r.decided_at ? String(r.decided_at) : null,
-            createdAt: r.created_at ? String(r.created_at) : undefined
-          });
-          recsByIncident.set(incId, list);
+        for (const r of recRes.data as ResourceRecommendationRow[]) {
+          const list = recsByIncident.get(r.incident_id) ?? [];
+          list.push(mapResourceRecommendationRow(r));
+          recsByIncident.set(r.incident_id, list);
         }
       }
     }
@@ -239,6 +220,13 @@ export interface CreateIncidentInput {
   operatorId?: string;
 }
 
+/**
+ * Creates an incident record and its initial `verification_logs` entry.
+ * Idempotent when `input.externalId` is provided: returns the existing record if already stored.
+ *
+ * @param input Validated incident creation payload.
+ * @param injectedClient Optional Supabase client for testing.
+ */
 export async function createIncidentWithLog(
   input: CreateIncidentInput,
   injectedClient?: SupabaseClient
@@ -310,11 +298,21 @@ export async function createIncidentWithLog(
           : "Report created"
     };
 
-    const { data: logData } = await sb
+    const { data: logData, error: logErr } = await sb
       .from("verification_logs")
       .insert(logPayload)
       .select("*")
       .single();
+
+    if (logErr) {
+      logEvent("error", "db.verification_log.insert_failed", {
+        incidentId: row.id,
+        action: logPayload.action,
+        code: logErr.code
+      });
+      const norm = normalizeDbError(logErr);
+      return { ok: false, error: norm.message, code: norm.code };
+    }
 
     const logs = logData ? [logData as VerificationLogRow] : [];
     const report = mapIncidentRowToReport(row, logs);
@@ -328,6 +326,14 @@ export async function createIncidentWithLog(
   }
 }
 
+/**
+ * Applies an operator or AI-pipeline update to an incident and records a `verification_logs` audit entry.
+ * Enforces optimistic concurrency (`CONFLICT` when `expectedUpdatedAt` mismatches) and blocks AI overwrites on verified incidents (`INVALID_TRANSITION`).
+ *
+ * @param id Incident UUID.
+ * @param patch Action, operator ID, optional reason, optimistic lock timestamp, and updated fields.
+ * @param injectedClient Optional Supabase client for testing.
+ */
 export async function updateIncidentRecord(
   id: string,
   patch: {
@@ -500,7 +506,7 @@ export async function updateIncidentRecord(
         ? "priority_changed"
         : patch.action;
 
-    await sb.from("verification_logs").insert({
+    const { error: logErr } = await sb.from("verification_logs").insert({
       incident_id: id,
       action: logAction,
       operator_id: patch.operatorId || "OP-01",
@@ -508,6 +514,16 @@ export async function updateIncidentRecord(
       updated_data: Object.keys(updatedData).length > 0 ? updatedData : null,
       reason: patch.reason ?? null
     });
+
+    if (logErr) {
+      logEvent("error", "db.verification_log.insert_failed", {
+        incidentId: id,
+        action: logAction,
+        code: logErr.code
+      });
+      const norm = normalizeDbError(logErr);
+      return { ok: false, error: norm.message, code: norm.code };
+    }
 
     const { data: logsData } = await sb
       .from("verification_logs")
@@ -527,6 +543,10 @@ export async function updateIncidentRecord(
   }
 }
 
+/**
+ * Persists an operator location verification decision (`verified` | `rejected` | `suggested`),
+ * updates incident coordinates, and deduplicates identical verification log entries within 60 seconds.
+ */
 export async function saveLocationVerificationDb(
   input: {
     incidentId: string;
@@ -630,12 +650,21 @@ export async function saveLocationVerificationDb(
       Date.now() - new Date(lastLog.created_at).getTime() < 60_000;
 
     if (!isDuplicateRecentLog) {
-      await sb.from("verification_logs").insert({
+      const { error: logErr } = await sb.from("verification_logs").insert({
         incident_id: input.incidentId,
         action: "edited",
         operator_id: input.operatorId ?? "OP-01",
         reason: logReason
       });
+      if (logErr) {
+        logEvent("error", "db.verification_log.insert_failed", {
+          incidentId: input.incidentId,
+          action: "edited",
+          code: logErr.code
+        });
+        const norm = normalizeDbError(logErr);
+        return { ok: false, error: norm.message, code: norm.code };
+      }
     }
 
     return { ok: true, data: { status: input.status } };

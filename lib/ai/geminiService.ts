@@ -17,6 +17,9 @@ import {
 export const GEMINI_MODEL = "gemini-3.5-flash-lite";
 export const DEFAULT_GEMINI_TIMEOUT_MS = 15000;
 
+/**
+ * Structured output returned by `analyzeCitizenReport`, including deterministic priority evaluation and fallback status.
+ */
 export interface AnalyzedReportPayload {
   reportId: string;
   originalMessage: string;
@@ -43,6 +46,9 @@ export interface AnalyzedReportPayload {
   processingError: string | null;
 }
 
+/**
+ * Optional overrides for testing or custom timeouts in `analyzeCitizenReport`.
+ */
 export interface GeminiServiceOptions {
   apiKey?: string;
   timeoutMs?: number;
@@ -199,6 +205,15 @@ function classifyApiError(error: unknown): {
   };
 }
 
+/**
+ * Extracts structured disaster-response fields from an untrusted citizen message using Gemini + Zod,
+ * masking PII before model invocation while preserving `originalMessage` verbatim.
+ * Never throws; returns a `failed` or `unavailable` fallback payload on timeout, API, or schema errors.
+ *
+ * @param rawMessage Untrusted citizen report text.
+ * @param reportId Optional external report identifier.
+ * @param options Optional API key, timeout override, or mock generator function.
+ */
 export async function analyzeCitizenReport(
   rawMessage: string,
   reportId = `REP-${Math.floor(1000 + Math.random() * 9000)}`,

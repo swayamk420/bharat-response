@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { MAX_REPORT_MESSAGE_LENGTH } from "../security";
 import { isValidCoordinatePair } from "../geocoding/nominatim";
+import { DetectedLanguageSchema, ExtractionEvidenceSchema, UrgencySchema } from "../ai/schema";
 
 export const PrioritySchema = z.enum(["critical", "high", "medium", "low"]);
 export const ReportStatusSchema = z.enum([
@@ -10,7 +11,7 @@ export const ReportStatusSchema = z.enum([
   "needs_more_info"
 ]);
 export const IncidentStatusSchema = z.enum(["active", "in_progress", "resolved"]);
-export const UrgencyLevelSchema = z.enum(["immediate", "high", "moderate", "low", "unknown"]);
+export const UrgencyLevelSchema = UrgencySchema;
 export const ProcessingStatusSchema = z.enum([
   "pending",
   "processing",
@@ -31,13 +32,34 @@ export const DuplicateDecisionSchema = z.enum([
   "kept_separate"
 ]);
 export const ResourceApprovalStatusSchema = z.enum(["approved", "rejected"]);
+export const NotificationKindSchema = z.enum([
+  "new_report",
+  "critical_report",
+  "awaiting_verification",
+  "ai_processing_failed",
+  "ai_processing_completed",
+  "duplicate_detected",
+  "resource_recommendation",
+  "location_verified",
+  "pipeline_audit_flagged",
+  "report_confirmed",
+  "report_rejected",
+  "report_edited",
+  "incident_status",
+  "incident_resolved",
+  "simulation"
+]);
 
-export const EvidenceItemSchema = z.object({
-  fieldName: z.string().trim().min(1),
-  extractedValue: z.union([z.string(), z.number(), z.array(z.string()), z.null()]),
-  supportingText: z.string().nullable(),
-  explanation: z.string().trim().min(1)
-});
+export const EvidenceItemSchema = ExtractionEvidenceSchema;
+
+export function parseNonNegativeInt(val: string): { value: number | null; error?: string } {
+  const trimmed = val.trim();
+  if (!trimmed) return { value: null };
+  if (!/^-?\d+$/.test(trimmed)) return { value: null, error: "Must be an integer" };
+  const num = parseInt(trimmed, 10);
+  if (num < 0) return { value: null, error: "Cannot be negative" };
+  return { value: num };
+}
 
 export function validateCoordinatePairInput(
   latitude: number | null | undefined,
@@ -91,7 +113,7 @@ export const PublicReportSubmissionSchema = z.object({
 export const CreateIncidentSchema = z.object({
   externalId: z.string().trim().max(64).optional(),
   originalMessage: z.string().trim().min(1).max(MAX_REPORT_MESSAGE_LENGTH),
-  detectedLanguage: z.string().trim().min(1).max(64).default("Unknown"),
+  detectedLanguage: DetectedLanguageSchema.default("Unknown"),
   languageConfidence: z.number().min(0).max(1).optional(),
   incidentType: z.string().trim().max(120).nullable().optional(),
   locationName: z.string().trim().max(240).nullable().optional(),
@@ -125,7 +147,7 @@ export const PatchIncidentSchema = z
     expectedUpdatedAt: z.string().trim().max(64).optional(),
     fields: z
       .object({
-        detectedLanguage: z.string().trim().max(64).optional(),
+        detectedLanguage: DetectedLanguageSchema.optional(),
         languageConfidence: z.number().min(0).max(1).optional(),
         incidentType: z.string().trim().max(120).nullable().optional(),
         location: z.string().trim().max(240).nullable().optional(),
@@ -173,6 +195,12 @@ export const DecideDuplicateSchema = z.object({
   decision: DuplicateDecisionSchema,
   operatorId: z.string().trim().max(64).optional()
 });
+
+export const SAFE_IDENTIFIER_PATTERN = /^[a-zA-Z0-9_-]{1,64}$/;
+
+export function isValidIdentifier(value: string | undefined | null): value is string {
+  return typeof value === "string" && SAFE_IDENTIFIER_PATTERN.test(value.trim());
+}
 
 export const DecideResourceSchema = z.object({
   recommendationId: z.string().trim().min(1).max(64),

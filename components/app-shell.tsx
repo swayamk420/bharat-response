@@ -9,41 +9,30 @@ import {
   Map as MapIcon,
   ShieldCheck,
   AlertTriangle,
-  Bell,
   Activity,
   Menu,
-  X
+  X,
+  Sun,
+  Moon,
+  LogOut
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { useEmergency } from "@/context/EmergencyContext";
 import { useLanguage } from "@/context/LanguageContext";
+import { useEmergency } from "@/context/EmergencyContext";
 import { translateRole } from "@/lib/i18n/translations";
 import { useTheme } from "@/context/ThemeContext";
 import { LanguageSwitcher } from "@/components/LanguageSwitcher";
-import { Sun, Moon, LogOut } from "lucide-react";
+import { NotificationMenu } from "@/components/shell/NotificationMenu";
+import { StatusBanners } from "@/components/shell/StatusBanners";
 
+/**
+ * Authenticated operator layout shell with navigation, session verification, notifications, and status banners.
+ */
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
-  const {
-    notifications,
-    dbStatus,
-    dbError,
-    mutationError,
-    clearMutationError,
-    hasLocalStorageToMigrate,
-    isMigrating,
-    migrationResult,
-    runLocalStorageMigration,
-    dismissMigrationBanner,
-    markNotificationRead,
-    markAllRead,
-    deleteNotification,
-    clearAllNotifications,
-    clearDemoNotifications
-  } = useEmergency();
-  const hasDemoNotifications = notifications.some(n => n.isDemo);
   const { theme, toggleTheme } = useTheme();
+  const { clearOperatorCache } = useEmergency();
   const { t } = useLanguage();
   const [open, setOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -55,8 +44,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     () => false
   );
   const ref = useRef<HTMLDivElement>(null);
+
   useEffect(() => {
-    const onClick = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false); };
+    const onClick = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+    };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setOpen(false);
@@ -65,7 +57,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     };
     document.addEventListener("mousedown", onClick);
     document.addEventListener("keydown", onKey);
-    return () => { document.removeEventListener("mousedown", onClick); document.removeEventListener("keydown", onKey); };
+    return () => {
+      document.removeEventListener("mousedown", onClick);
+      document.removeEventListener("keydown", onKey);
+    };
   }, []);
 
   useEffect(() => {
@@ -104,11 +99,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const handleLogout = async () => {
     setAuthState("loading");
+    clearOperatorCache();
     await fetch("/api/auth/logout", { method: "POST" }).catch(() => {});
     router.replace("/login");
   };
-  const unread = notifications.filter(n => !n.read).length;
-  const color = (l: string) => l === 'critical' ? 'bg-error' : l === 'warning' ? 'bg-warning' : 'bg-info';
 
   const navItems = [
     { href: "/", label: t.navDashboard, icon: LayoutDashboard },
@@ -139,12 +133,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <p className="text-xs font-mono uppercase tracking-wider text-error">
             {t.shellAccessDeniedCode}
           </p>
-          <h1 className="text-lg font-semibold text-ink">
-            {t.shellAccessDeniedTitle}
-          </h1>
-          <p className="text-xs text-body">
-            {t.shellAccessDeniedDesc}
-          </p>
+          <h1 className="text-lg font-semibold text-ink">{t.shellAccessDeniedTitle}</h1>
+          <p className="text-xs text-body">{t.shellAccessDeniedDesc}</p>
           <button
             type="button"
             onClick={handleLogout}
@@ -182,7 +172,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </Link>
 
           <div className="hidden lg:flex items-center gap-1">
-            {navItems.map(item => (
+            {navItems.map((item) => (
               <NavLink key={item.href} href={item.href} active={pathname === item.href}>
                 <item.icon size={16} />
                 {item.label}
@@ -195,61 +185,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <div className="hidden sm:block">
             <LanguageSwitcher />
           </div>
-          <div ref={ref} className="relative">
-            <button
-              type="button"
-              onClick={() => setOpen(o=>!o)}
-              className="p-2 text-body hover:bg-canvas-soft-2 rounded-full transition-colors relative"
-              aria-label={t.shellNotifications}
-              aria-expanded={open}
-              aria-haspopup="true"
-            >
-              <Bell size={20} />
-              {mounted && unread > 0 && (
-                <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-error text-white text-[10px] flex items-center justify-center">{unread}</span>
-              )}
-            </button>
-            {open && (
-              <div className="absolute right-0 mt-2 w-80 max-h-96 overflow-y-auto rounded-lg border border-hairline bg-canvas shadow-lg z-50">
-                <div className="flex items-center justify-between p-3 border-b border-hairline">
-                  <span className="font-semibold text-ink">{t.shellNotifications}</span>
-                  <div className="flex gap-2 text-xs">
-                    {hasDemoNotifications && (
-                      <button type="button" onClick={clearDemoNotifications} className="text-body hover:text-ink">{t.shellClearDemo}</button>
-                    )}
-                    <button type="button" onClick={markAllRead} className="text-body hover:text-ink">{t.shellMarkAllRead}</button>
-                    <button type="button" onClick={clearAllNotifications} className="text-body hover:text-ink">{t.shellClearAll}</button>
-                  </div>
-                </div>
-                {notifications.length === 0 ? (
-                  <div className="p-6 text-center text-mute text-sm">{t.shellNoNotifications}</div>
-                ) : (
-                  <ul>
-                    {notifications.slice().sort((a,b)=> new Date(b.timestamp).getTime()-new Date(a.timestamp).getTime()).map(n => (
-                      <li key={n.id} className={`p-3 border-b border-hairline cursor-pointer hover:bg-canvas-soft-2 ${n.read?'opacity-60':''}`} onClick={() => { markNotificationRead(n.id); if (n.relatedType==='incident') router.push('/incidents'); else router.push('/reports'); setOpen(false); }}>
-                        <div className="flex items-start gap-2">
-                          <span className={`mt-1 h-2 w-2 rounded-full ${color(n.level)}`} />
-                          <div className="flex-1">
-                            <div className={`text-sm ${n.read?'':'font-bold'} text-ink flex items-center gap-1.5 flex-wrap`}>
-                              <span>{n.title}</span>
-                              {n.isDemo && (
-                                <span className="text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-canvas-soft-2 text-mute border border-hairline">
-                                  {t.shellDemoBadge}
-                                </span>
-                              )}
-                            </div>
-                            <div className="text-xs text-body">{n.description}</div>
-                            <div className="text-xs text-mute mt-1">{new Date(n.timestamp).toLocaleString()}{n.relatedId?` · ${n.relatedId}`:''}</div>
-                          </div>
-                          <button onClick={(e)=>{e.stopPropagation(); deleteNotification(n.id);}} className="text-xs text-mute hover:text-error">✕</button>
-                        </div>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            )}
-          </div>
+          <NotificationMenu
+            open={open}
+            onToggle={() => setOpen((o) => !o)}
+            onClose={() => setOpen(false)}
+            mounted={mounted}
+            menuRef={ref}
+          />
           <button
             onClick={toggleTheme}
             aria-label={theme === "light" ? t.shellSwitchToDark : t.shellSwitchToLight}
@@ -343,9 +285,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
             <div className="border-t border-hairline p-4 space-y-3 bg-canvas-soft">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-mono uppercase text-mute">
-                  {t.languageLabel}
-                </span>
+                <span className="text-xs font-mono uppercase text-mute">{t.languageLabel}</span>
                 <LanguageSwitcher />
               </div>
               <div className="text-xs">
@@ -364,61 +304,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <div className="flex flex-1 overflow-hidden">
         <main className="flex-1 overflow-y-auto p-6 md:p-8">
           <div className="mx-auto max-w-7xl">
-            {dbStatus === "unavailable" && dbError && (
-              <div className="mb-4 rounded-sm border border-warning/30 bg-warning/10 px-4 py-2.5 text-xs text-ink flex items-center justify-between gap-4">
-                <span>
-                  <strong>{t.shellDbNotice}:</strong> {dbError}
-                </span>
-                <span className="font-mono text-[10px] text-mute shrink-0">{t.shellLocalFallbackActive}</span>
-              </div>
-            )}
-            {mutationError && (
-              <div
-                role="alert"
-                className="mb-4 rounded-sm border border-error/30 bg-error/10 px-4 py-2.5 text-xs text-ink flex items-center justify-between gap-4"
-              >
-                <span>{mutationError}</span>
-                <button
-                  type="button"
-                  onClick={clearMutationError}
-                  className="font-mono text-[10px] text-error underline shrink-0 cursor-pointer"
-                >
-                  {t.commonClose}
-                </button>
-              </div>
-            )}
-            {dbStatus === "connected" && (hasLocalStorageToMigrate || migrationResult) && (
-              <div className="mb-4 rounded-sm border border-hairline bg-canvas px-4 py-2.5 text-xs text-ink flex flex-wrap items-center justify-between gap-3">
-                {migrationResult ? (
-                  <span>
-                    <strong>{t.shellMigrationComplete}:</strong> {t.navReports} ({migrationResult.reports.imported}/{migrationResult.reports.skipped}/{migrationResult.reports.failed}) · {t.shellNotifications} ({migrationResult.notifications.imported}/{migrationResult.notifications.skipped}/{migrationResult.notifications.failed})
-                  </span>
-                ) : (
-                  <span>
-                    {t.shellMigrationDetected}
-                  </span>
-                )}
-                <div className="flex items-center gap-2">
-                  {!migrationResult && (
-                    <button
-                      type="button"
-                      disabled={isMigrating}
-                      onClick={() => { void runLocalStorageMigration(); }}
-                      className="px-3 py-1 rounded-sm bg-foreground text-background font-medium hover:opacity-90 disabled:opacity-50"
-                    >
-                      {isMigrating ? t.shellMigrating : t.shellImportSupabase}
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={dismissMigrationBanner}
-                    className="px-2 py-1 text-mute hover:text-ink"
-                  >
-                    {t.shellDismiss}
-                  </button>
-                </div>
-              </div>
-            )}
+            <StatusBanners />
             {children}
           </div>
         </main>
@@ -430,15 +316,21 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   );
 }
 
-function NavLink({ href, children, active = false }: { href: string, children: React.ReactNode, active?: boolean }) {
+function NavLink({
+  href,
+  children,
+  active = false
+}: {
+  href: string;
+  children: React.ReactNode;
+  active?: boolean;
+}) {
   return (
     <Link
       href={href}
       className={cn(
         "flex items-center gap-2 px-3 py-1.5 rounded-full text-sm font-medium transition-colors",
-        active
-          ? "bg-canvas-soft-2 text-ink"
-          : "text-body hover:bg-canvas-soft-2 hover:text-ink"
+        active ? "bg-canvas-soft-2 text-ink" : "text-body hover:bg-canvas-soft-2 hover:text-ink"
       )}
     >
       {children}

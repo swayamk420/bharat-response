@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { createServerClient } from "@supabase/ssr";
 import { z } from "zod";
 import { checkRateLimitDistributed, getClientIp } from "@/lib/rateLimit";
+import { parseJsonBodyWithSchema } from "@/lib/security";
 
 const RecoverSchema = z.object({
   email: z.string().trim().email("Valid email is required.")
@@ -22,17 +23,11 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Auth not configured." }, { status: 503 });
   }
 
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    return NextResponse.json({ error: "Invalid JSON body." }, { status: 400 });
-  }
-
-  const parsed = RecoverSchema.safeParse(body);
-  if (!parsed.success) {
-    return NextResponse.json({ error: "Valid email is required." }, { status: 400 });
-  }
+  const bodyParsed = await parseJsonBodyWithSchema(request, 8_192, RecoverSchema, {
+    fallbackError: "Valid email is required."
+  });
+  if (!bodyParsed.ok) return bodyParsed.response;
+  const parsed = { data: bodyParsed.data };
 
   const supabase = createServerClient(url, publishableKey, {
     cookies: {

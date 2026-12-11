@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { createServerClient } from "@supabase/ssr";
 import { z } from "zod";
 import { checkRateLimitDistributed, getClientIp } from "@/lib/rateLimit";
+import { parseJsonBodyWithSchema } from "@/lib/security";
 import { getSupabaseServerClient } from "@/lib/supabase/server";
 
 const LoginSchema = z.object({
@@ -27,20 +28,11 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  let body: unknown;
-  try {
-    body = await request.json();
-  } catch {
-    return NextResponse.json({ error: "Invalid JSON body." }, { status: 400 });
-  }
-
-  const parsed = LoginSchema.safeParse(body);
-  if (!parsed.success) {
-    return NextResponse.json(
-      { error: parsed.error.issues[0]?.message || "Invalid credentials format." },
-      { status: 400 }
-    );
-  }
+  const bodyParsed = await parseJsonBodyWithSchema(request, 8_192, LoginSchema, {
+    fallbackError: "Invalid credentials format."
+  });
+  if (!bodyParsed.ok) return bodyParsed.response;
+  const parsed = { data: bodyParsed.data };
 
   const cookiesToSetOnResponse: Array<{ name: string; value: string; options: Record<string, unknown> }> = [];
 

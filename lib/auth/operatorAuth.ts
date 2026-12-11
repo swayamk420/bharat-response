@@ -2,9 +2,12 @@ import { cookies } from "next/headers";
 import { NextRequest, NextResponse } from "next/server";
 import { createServerClient } from "@supabase/ssr";
 import { getSupabaseServerClient } from "../supabase/server";
+import { logEvent } from "../observability/logger";
 
+/** Server-verified operator role stored in `public.operator_roles`. */
 export type OperatorRole = "operator" | "admin";
 
+/** Discriminated result of operator session and role verification. */
 export type OperatorAuthResult =
   | {
       authorized: true;
@@ -18,6 +21,11 @@ export type OperatorAuthResult =
       error: string;
     };
 
+/**
+ * Verifies the current Supabase Auth session and checks `public.operator_roles` server-side.
+ * Never trusts client-supplied role claims or headers.
+ * Returns status `503` if auth is unconfigured, `401` if unauthenticated, or `403` if inactive/unauthorized.
+ */
 export async function getAuthenticatedOperator(
   request?: NextRequest
 ): Promise<OperatorAuthResult> {
@@ -81,7 +89,15 @@ export async function getAuthenticatedOperator(
       email: user.email || "operator",
       role
     };
-  } catch {
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "Authentication verification failed";
+    const digest =
+      err && typeof err === "object" && "digest" in err
+        ? String((err as { digest?: unknown }).digest)
+        : "";
+    if (digest !== "DYNAMIC_SERVER_USAGE" && !msg.includes("bail out of prerendering")) {
+      logEvent("warn", "auth.operator.verification_error", { error: msg });
+    }
     return {
       authorized: false,
       status: 401,
@@ -90,6 +106,10 @@ export async function getAuthenticatedOperator(
   }
 }
 
+/**
+ * Route guard wrapper for operator API endpoints.
+ * Returns `{ ok: true, operator }` or `{ ok: false, response }` with the appropriate HTTP error status.
+ */
 export async function requireOperatorApi(
   request: NextRequest
 ): Promise<{ ok: true; operator: Extract<OperatorAuthResult, { authorized: true }> } | { ok: false; response: NextResponse }> {

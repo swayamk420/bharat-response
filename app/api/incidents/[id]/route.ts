@@ -3,7 +3,7 @@ import { updateIncidentRecord } from "@/lib/supabase/dbService";
 import { checkRateLimitDistributed, getClientIp } from "@/lib/rateLimit";
 import { requireOperatorApi } from "@/lib/auth/operatorAuth";
 import { PatchIncidentSchema } from "@/lib/validation/incidentSchemas";
-import { readJsonWithSizeLimit } from "@/lib/security";
+import { readJsonWithSizeLimit, validateBodyWithSchema } from "@/lib/security";
 import { getOrCreateRequestId, logEvent } from "@/lib/observability/logger";
 
 const MAX_INCIDENT_PATCH_BYTES = 65_536;
@@ -33,25 +33,19 @@ export async function PATCH(
   if (!bodyRes.ok) {
     return NextResponse.json({ error: bodyRes.error, requestId }, { status: bodyRes.status });
   }
-  const body = bodyRes.data;
-
-  const parsed = PatchIncidentSchema.safeParse(body);
-  if (!parsed.success) {
-    return NextResponse.json(
-      {
-        error: parsed.error.issues[0]?.message || "Invalid update payload.",
-        issues: parsed.error.issues
-      },
-      { status: 400 }
-    );
-  }
+  const bodyParsed = validateBodyWithSchema(PatchIncidentSchema, bodyRes.data, {
+    fallbackError: "Invalid update payload.",
+    includeIssues: true,
+    requestId
+  });
+  if (!bodyParsed.ok) return bodyParsed.response;
 
   const res = await updateIncidentRecord(id, {
-    action: parsed.data.action,
+    action: bodyParsed.data.action,
     operatorId: auth.operator.email,
-    reason: parsed.data.reason,
-    expectedUpdatedAt: parsed.data.expectedUpdatedAt,
-    fields: parsed.data.fields as never
+    reason: bodyParsed.data.reason,
+    expectedUpdatedAt: bodyParsed.data.expectedUpdatedAt,
+    fields: bodyParsed.data.fields
   });
 
   if (!res.ok) {

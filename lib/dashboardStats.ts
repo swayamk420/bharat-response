@@ -67,3 +67,18 @@ export function computeDashboardStats(reports: Report[]): DashboardStats {
         : 0
   };
 }
+
+export const PRIORITY_RANK: Record<string, number> = {
+  critical: 0,
+  high: 1,
+  medium: 2,
+  low: 3
+};
+
+export function sortReportsByPriorityAndDate(reports: Report[]): Report[] {
+  return [...reports].sort(
+    (a, b) =>
+      (PRIORITY_RANK[a.priority] ?? 9) - (PRIORITY_RANK[b.priority] ?? 9) ||
+      new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+  );
+}
